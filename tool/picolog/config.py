@@ -206,6 +206,16 @@ def _flight(entry: object, index: int) -> Flight:
     if float_m is not None and not 0 < float_m < 50_000:
         _fail(f"{where}.float_m", "must be metres above sea level, e.g. 10700")
 
+    launch_lat = _optional_num(entry, where, "launch_lat")
+    if launch_lat is not None and not abs(launch_lat) <= 90:
+        _fail(f"{where}.launch_lat", "must be degrees north, -90 to 90, e.g. 39.2645")
+    launch_lon = _optional_num(entry, where, "launch_lon")
+    if launch_lon is not None and not abs(launch_lon) <= 180:
+        _fail(f"{where}.launch_lon", "must be degrees east, -180 to 180, e.g. -77.9759")
+    if (launch_lat is None) != (launch_lon is None):
+        _fail(f"{where}.{'launch_lat' if launch_lat is None else 'launch_lon'}",
+              "launch_lat and launch_lon go together; set both or neither")
+
     sensor = _optional_str(entry, where, "sensor")
     if sensor is not None and sensor not in SENSORS:
         _fail(f"{where}.sensor", f'must be one of {list(SENSORS)}, or left out')
@@ -232,8 +242,8 @@ def _flight(entry: object, index: int) -> Flight:
         active=active,
         launch_utc=launch_utc,
         end_utc=end_utc,
-        launch_lat=_optional_num(entry, where, "launch_lat"),
-        launch_lon=_optional_num(entry, where, "launch_lon"),
+        launch_lat=launch_lat,
+        launch_lon=launch_lon,
         status=status,
         close_reason=_optional_str(entry, where, "close_reason"),
         float_m=float_m,

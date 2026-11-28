@@ -90,6 +90,9 @@ channel = 43
     ("status", '"done"', '"live" or "closed"'),
     ("balloon", '"x"', "unknown field"),
     ("float_m", "-5", "metres above sea level"),
+    ("launch_lat", "392.645", "-90 to 90"),
+    ("launch_lat", "nan", "-90 to 90"),
+    ("launch_lon", "-277.9759", "-180 to 180"),
 ])
 def test_bad_field_named_in_error(tmp_path, field, bad, words):
     good = {"flight_id": '"T1"', "callsign": '"N0CALL"', "band": '"20m"', "channel": "42"}
@@ -98,6 +101,18 @@ def test_bad_field_named_in_error(tmp_path, field, bad, words):
     with pytest.raises(ConfigError, match=words) as err:
         load_flights(write(tmp_path, body))
     assert field in str(err.value)
+
+
+@pytest.mark.parametrize("given, missing", [
+    ("launch_lat = 39.2645", "launch_lon"),
+    ("launch_lon = -77.9759", "launch_lat"),
+])
+def test_launch_point_needs_both(tmp_path, given, missing):
+    body = ('[[flights]]\nflight_id = "T1"\ncallsign = "N0CALL"\nband = "20m"\n'
+            f"channel = 42\n{given}\n")
+    with pytest.raises(ConfigError, match="set both or neither") as err:
+        load_flights(write(tmp_path, body))
+    assert missing in str(err.value)
 
 
 def test_missing_and_malformed_file(tmp_path):

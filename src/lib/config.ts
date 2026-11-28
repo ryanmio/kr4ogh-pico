@@ -127,6 +127,19 @@ function flight(entry: unknown, index: number): FlightMeta {
     fail(`${where}.float_m`, "must be metres above sea level, e.g. 10700");
   }
 
+  const launchLat = optionalNumber(entry, where, "launch_lat");
+  if (launchLat !== null && !(Math.abs(launchLat) <= 90)) {
+    fail(`${where}.launch_lat`, "must be degrees north, -90 to 90, e.g. 39.2645");
+  }
+  const launchLon = optionalNumber(entry, where, "launch_lon");
+  if (launchLon !== null && !(Math.abs(launchLon) <= 180)) {
+    fail(`${where}.launch_lon`, "must be degrees east, -180 to 180, e.g. -77.9759");
+  }
+  if ((launchLat === null) !== (launchLon === null)) {
+    fail(`${where}.${launchLat === null ? "launch_lat" : "launch_lon"}`,
+      "launch_lat and launch_lon go together; set both or neither");
+  }
+
   const sensor = optionalText(entry, where, "sensor");
   if (sensor !== null && !(SENSORS as readonly string[]).includes(sensor)) {
     fail(`${where}.sensor`, `must be one of ${JSON.stringify(SENSORS)}, or left out`);
@@ -165,8 +178,8 @@ function flight(entry: unknown, index: number): FlightMeta {
     active,
     launch_utc: launchUtc,
     end_utc: endUtc,
-    launch_lat: optionalNumber(entry, where, "launch_lat"),
-    launch_lon: optionalNumber(entry, where, "launch_lon"),
+    launch_lat: launchLat,
+    launch_lon: launchLon,
     status,
     close_reason: optionalText(entry, where, "close_reason"),
     float_m: floatM,
