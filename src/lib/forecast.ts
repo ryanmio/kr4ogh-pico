@@ -17,12 +17,20 @@
  * weather whatever the flight's status.
  *
  * And only from a report the predictor can still start at. It holds the
- * newest GFS run alone, which reaches back some four to ten hours, so
- * after a night's silence the last report is older than any wind it has.
- * Running the line from that position at the present time instead would
- * leave out every hour of drift since, hundreds of kilometres of it, in a
- * line that looks as sure as a good one. So there is no line until the
- * balloon is heard again, and the button says so.
+ * newest GFS run alone and starts no earlier than three hours before it,
+ * which reaches back eight to fourteen hours depending on how old the run
+ * is, so late in a night's silence the last report is older than any wind
+ * it has. Running the line from that position at the present time instead
+ * would leave out every hour of drift since, hundreds of kilometres of it,
+ * in a line that looks as sure as a good one.
+ *
+ * The prediction made while the report was still in reach is as good as it
+ * ever was, though: same origin, same start, three days long. So each
+ * answer is kept in the visitor's browser, and when the predictor can no
+ * longer start at the report the kept line is drawn instead, with the wake
+ * mark a sleeping balloon is found by (lib/wake.ts). Only a browser that
+ * never saw the report in reach has no line until the balloon is heard
+ * again, and there the button says so.
  */
 
 import { parseUtc } from "./format";
@@ -327,6 +335,50 @@ async function predict(
   }));
 }
 
+// ---------- the kept line ----------
+
+const KEPT_KEY = "pico-forecast-lines";
+
+type Kept = Record<string, { startUtc: string; points: ForecastPoint[] }>;
+
+function readKept(): Kept {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(KEPT_KEY) ?? "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? v as Kept : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Whether a line still reaches past now: one that has run out says
+ * nothing about where the balloon is or goes. */
+function reaches(points: ForecastPoint[] | undefined, now: number): boolean {
+  const last = Array.isArray(points) ? points.at(-1) : undefined;
+  return !!last && parseUtc(last.utc).getTime() > now;
+}
+
+/** Keep a fresh answer for its origin, and drop every line that has run
+ * out, which is also what clears a finished flight's. */
+function keep(key: string, f: Forecast, now: number): void {
+  try {
+    const kept = readKept();
+    for (const k of Object.keys(kept)) {
+      if (!reaches(kept[k]?.points, now)) delete kept[k];
+    }
+    kept[key] = { startUtc: f.startUtc, points: f.points };
+    localStorage.setItem(KEPT_KEY, JSON.stringify(kept));
+  } catch {
+    /* no storage: the line still draws while the predictor can start it */
+  }
+}
+
+/** The line kept for exactly this origin, if it still reaches past now. */
+function keptFor(key: string, from: ForecastOrigin, now: number): Forecast | null {
+  const k = readKept()[key];
+  if (!k || typeof k.startUtc !== "string" || !reaches(k.points, now)) return null;
+  return { from, startUtc: k.startUtc, points: k.points };
+}
+
 /** How long one answer is kept. The map is rebuilt every two minutes and
  * must not ask SondeHub each time; half an hour also paces how often a
  * fresh GFS run gets picked up while the balloon is silent. */
@@ -338,8 +390,10 @@ let cached: { key: string; at: number; promise: Promise<ForecastResult> } | null
  *
  * Always started at the report itself: running the wind forward from where
  * the balloon was last heard, when it was heard, is the best guess of where
- * it is now as well as where it is going. QUIET when the report is older
- * than the predictor's wind data (see the top of this file).
+ * it is now as well as where it is going. When the report is older than
+ * the predictor's wind data, or the predictor fails, the line this browser
+ * kept for the same origin is the answer; QUIET when the report is too old
+ * and nothing was kept (see the top of this file).
  *
  * Null when the predictor cannot answer at all, cached like a success so
  * a dead service is not retried on every rebuild. QUIET is cached the same
@@ -358,10 +412,12 @@ export function fetchForecast(
     const start = new Date(Math.min(parseUtc(from.utc).getTime(), now));
     try {
       const points = await predict(from, start, stop);
-      if (!points.length) return null;
-      return { from, startUtc: naiveUtc(start.toISOString()), points };
+      if (!points.length) return keptFor(key, from, now);
+      const f: Forecast = { from, startUtc: naiveUtc(start.toISOString()), points };
+      keep(key, f, now);
+      return f;
     } catch (e) {
-      return e instanceof TooOldError ? QUIET : null;
+      return keptFor(key, from, now) ?? (e instanceof TooOldError ? QUIET : null);
     }
   })();
   cached = { key, at: now, promise };

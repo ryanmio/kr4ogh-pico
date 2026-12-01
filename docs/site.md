@@ -267,10 +267,17 @@ loop, and if SondeHub is down the line is simply absent.
 The prediction starts at the report itself when the predictor accepts it:
 the tracker is silent overnight, and running the wind forward from where it
 was last heard is the best guess of where it is now as well as where it is
-going. A report older than the model window is refused, and there is no
-line until the balloon is heard again: the button reads **Predicted path
-paused** and cannot be pressed, whether the line is switched on or off, and
-its title says why. The page asks SondeHub with the line off too, so the
+going. The predictor holds only the newest GFS run and starts no earlier
+than three hours before it, so a report more than eight to fourteen hours
+old is refused, which is shorter than a winter night. The prediction made
+while the report was still in reach is just as good, so every answer is
+kept in the visitor's browser (`localStorage`, one line per report, dropped
+once it runs out) and drawn when the predictor refuses or cannot be
+reached: the line and its expected-wake mark last the whole night in any
+browser that saw the flight since the balloon went quiet. A browser that
+did not has no line until the balloon is heard again: the button reads
+**Predicted path paused** and cannot be pressed, whether the line is
+switched on or off, and its title says why. The page asks SondeHub with the line off too, so the
 pause shows from the start rather than only when someone presses the button.
 The site says "predicted path", not "forecast", so it is never confused with
 the weather layers.
