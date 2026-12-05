@@ -63,7 +63,10 @@ function utcText(t: Table, where: string, key: string): string | null {
   if (!LAUNCH_UTC.test(v)) {
     fail(`${where}.${key}`, 'must look like "2026-08-30 12:44:00" (UTC, in quotes)');
   }
-  if (Number.isNaN(Date.parse(v.replace(" ", "T") + "Z"))) {
+  // Date.parse rolls a day or hour that does not exist into the next one
+  // (Feb 30 is Mar 2, 24:00 is tomorrow), so read it back and compare.
+  const ms = Date.parse(v.replace(" ", "T") + "Z");
+  if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 19) !== v.replace(" ", "T")) {
     fail(`${where}.${key}`, `"${v}" is not a real date and time`);
   }
   return v;

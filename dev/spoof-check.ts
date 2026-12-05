@@ -186,6 +186,12 @@ check("flights.toml: an entry after end_utc is refused",
 check("flights.toml: an entry without a note is refused",
   rejects(toml(good.replace(/^note = .*$/m, "")), /note: required/)
   && rejects(toml(good.replace(/^note = .*$/m, 'note = "  "')), /note: required/));
+check("flights.toml: a date or time that does not exist is refused, not rolled over",
+  ["2026-02-30 00:00:00", "2026-02-29 12:00:00", "2026-04-31 12:00:00",
+    "2026-08-30 24:00:00", "2026-13-30 12:44:00"].every((bad) =>
+    rejects(toml(good).replace("2026-11-11 15:00:00", bad), /launch_utc: .*not a real date/))
+  && rejects(toml(good.replace("2026-11-14 11:36:00", "2026-11-31 11:36:00")), /utc: .*not a real date/)
+  && !rejects(toml(good).replace("2026-11-11 15:00:00", "2024-02-29 12:00:00"), /./));
 check("flights.toml: a missing field, a bad square or a stray field is refused",
   rejects(toml(good.replace(/^altitude_m = .*$/m, "")), /altitude_m: required/)
   && rejects(toml(good.replace("FH17lx", "FH17")), /grid6/)
