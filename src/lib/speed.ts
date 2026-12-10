@@ -147,7 +147,9 @@ function windowSpeedKt(
     else b++;
   }
   const elapsedMs = t[b]! - t[a]!;
-  if (!Number.isFinite(elapsedMs) || elapsedMs <= 0) return null;
+  // Short of the baseline the noise is worth more than the floor is: the
+  // first fixes of a morning, and any with silence close on both sides.
+  if (!(elapsedMs >= MIN_BASELINE_MS)) return null;
   let km = 0;
   for (let j = a; j < b; j++) {
     km += haversineKm(track[j]!.lat, track[j]!.lon, track[j + 1]!.lat, track[j + 1]!.lon);

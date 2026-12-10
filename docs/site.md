@@ -400,7 +400,9 @@ flattens the fastest part of every flight into a straight line.
 `src/lib/speed.ts` fills those fixes in from the one thing the track knows
 that the tracker could not say: where the balloon actually was. It measures
 the distance flown over a window centred on each saturated fix, wide enough
-(40 minutes) that grid-square quantisation averages out. Below the ceiling
+(40 minutes) that grid-square quantisation averages out. Where the track
+has no 40 minutes to measure, as in the first reports of a morning, the fix
+stays a floor and reads "94+". Below the ceiling
 nothing is touched — the tracker's own GPS speed is far better than anything
 positions this coarse can give.
 

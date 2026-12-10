@@ -141,6 +141,21 @@ const split = syntheticTrack(110, 90, 2, 8 * 60); // 8 hours apart
 check("a fix across an 8-hour silence falls back to the floor",
   resolveTrackSpeeds(split).every(isSpeedFloor));
 
+// A window that reaches some way but not the whole baseline is noisier than
+// the accuracy claimed above, so it is a floor too. PT01's two fixes half an
+// hour apart, silence either side: the positions alone say 84.7 kt.
+const pt01 = syntheticTrack(110, 90, 2, 30).map((p, i) => ({
+  ...p,
+  ...[{ utc: "2026-11-03 07:30:00", grid6: "NM52fg", lat: 32.27083, lon: 90.45833 },
+    { utc: "2026-11-03 08:00:00", grid6: "NM52ph", lat: 32.3125, lon: 91.29167 }][i]!,
+}));
+check("a window short of the baseline falls back to the floor",
+  resolveTrackSpeeds(pt01).every((p) => isSpeedFloor(p) && groundSpeedKt(p) === SPEED_CEILING_KT)
+  && measuredSpeedKt(pt01, 0) === null
+  && resolveTrackSpeeds(syntheticTrack(140, 90, 4)).every(isSpeedFloor));
+check("a window that just reaches the baseline is measured",
+  resolveTrackSpeeds(syntheticTrack(140, 90, 5)).every((p) => p.speed_source === "derived"));
+
 // ---------- 2. the committed F1B track ----------
 
 const track: TrackPoint[] = JSON.parse(
