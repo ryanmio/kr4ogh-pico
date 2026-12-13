@@ -59,6 +59,14 @@ callsign = "KR4OGH"
 #               stock tracker: another tracker's slot 3 would decode into
 #               nonsense.
 #
+#   camera      optional, "v31" for a flight that carries the camera helper
+#               (the kr4ogh-camera project), which sends a
+#               96 x 96 picture a few bits at a time in slots 1 to 3. The
+#               page then gets a Camera card and panel: the camera's
+#               messages are fetched and decoded in the browser, showing
+#               how far along the picture is and the pictures that are
+#               whole. Leave it out for any other flight: it gets no card.
+#
 # An optional [flights.tracker] table right after a flight holds build
 # details for the Tracker panel: any labels you like, in the order written.
 # A value may link out, written [text](https://...).

@@ -854,6 +854,167 @@ a.fv-chip { text-decoration: none; }
 .fv-spec-more { display: none; margin-top: 0.6rem; }
 .fv-spec-more .fv-more { margin-left: 0; }
 
+/* ----- camera ----- */
+
+/* The Camera panel (lib/camera/panel.ts), on a flight that carries one.
+   The frame on the left, the verdict, the numbers and the message grid on
+   the right. Teal is the camera's colour throughout: a lit square, the
+   ring, the meter and the card's icon are the same "heard". */
+.fv-panel { --cam: #5eead4; }
+/* It has a picture and a grid to hold, where a chart panel has a chart. */
+.fv-panel.is-camera { max-height: min(62%, 420px); }
+.fv-panel.is-camera.details-open { max-height: min(80%, 560px); }
+
+.cam {
+  display: grid; grid-template-columns: 192px minmax(0, 1fr);
+  gap: 0.2rem 1.2rem; align-items: start;
+}
+.cam-bare { display: block; }
+.cam-side { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
+
+/* 192 px is the picture's 96 twice over, so every pixel of it is a clean
+   2 x 2 square (4 x 4 on a dense screen) and none is smeared. */
+.cam-frame {
+  position: relative; width: 192px; max-width: 100%; aspect-ratio: 1;
+  display: grid; place-items: center; align-content: center; gap: 0.1rem;
+  border-radius: 12px; overflow: hidden;
+  background: #060a16; border: 1px solid var(--glass-border);
+}
+.cam-frame img {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  image-rendering: pixelated;
+}
+.cam-frame-whole { border-color: color-mix(in srgb, var(--cam) 45%, transparent); }
+.cam-save {
+  position: absolute; right: 6px; bottom: 6px;
+  display: grid; place-items: center; width: 26px; height: 26px;
+  color: var(--text); background: rgba(9, 13, 26, 0.72);
+  border: 1px solid var(--glass-border); border-radius: 8px;
+}
+.cam-save:hover { color: var(--cam); border-color: var(--cam); }
+/* A picture still coming: a number, not half a picture. The faint lattice
+   is the frame's 12 x 12 blocks, and the band drifting down it says the
+   page is listening; neither claims any of the picture has arrived. */
+.cam-frame-coming, .cam-frame-missed, .cam-frame-failed, .cam-frame-empty {
+  background:
+    linear-gradient(rgba(148, 163, 184, 0.05) 1px, transparent 1px) 0 0 / 100% 8.3333%,
+    linear-gradient(90deg, rgba(148, 163, 184, 0.05) 1px, transparent 1px) 0 0 / 8.3333% 100%,
+    radial-gradient(circle at 50% 45%, #0d1730, #060a16 70%);
+}
+.cam-frame-coming::after {
+  content: ""; position: absolute; left: 0; right: 0; top: -35%; height: 35%;
+  background: linear-gradient(to bottom, transparent,
+    color-mix(in srgb, var(--cam) 13%, transparent), transparent);
+  animation: cam-scan 3.6s linear infinite;
+}
+@keyframes cam-scan { to { transform: translateY(390%); } }
+.cam-ring { position: absolute; inset: 9%; transform: rotate(-90deg); }
+.cam-ring circle { fill: none; stroke-width: 4.5; }
+.cam-ring-track { stroke: rgba(148, 163, 184, 0.14); }
+.cam-ring-fill { stroke: var(--cam); stroke-linecap: round; }
+.cam-frame-missed .cam-ring-fill, .cam-frame-failed .cam-ring-fill { stroke: var(--text-faint); }
+.cam-frame-pct {
+  position: relative; font-family: var(--mono); font-size: 2rem; font-weight: 600;
+  line-height: 1.1; letter-spacing: -0.02em;
+}
+.cam-frame-missed .cam-frame-pct, .cam-frame-failed .cam-frame-pct { color: var(--text-dim); }
+.cam-frame-word {
+  position: relative; font-family: var(--mono); font-size: 0.68rem; color: var(--text-dim);
+}
+
+/* The roll: every picture heard on the flight, oldest first. */
+.cam-roll { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.cam-thumb {
+  position: relative; width: 42px; height: 42px; padding: 0; overflow: hidden;
+  display: grid; place-items: center;
+  font: 600 0.66rem var(--mono); color: var(--text-dim); cursor: pointer;
+  background: #060a16; border: 1px solid var(--glass-border); border-radius: 8px;
+}
+.cam-thumb img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+.cam-thumb i {
+  position: absolute; left: 3px; top: 2px;
+  font: 600 0.56rem var(--mono); color: var(--text); text-shadow: 0 0 3px #000, 0 0 3px #000;
+}
+.cam-thumb-coming { color: var(--cam); }
+.cam-thumb:hover { border-color: rgba(148, 163, 184, 0.5); }
+.cam-thumb[aria-pressed="true"] { border-color: var(--cam); box-shadow: 0 0 0 1px var(--cam); }
+
+/* The verdict: one sentence, with a dot that says how to take it. */
+.cam-verdict {
+  display: flex; align-items: baseline; gap: 0.55rem;
+  margin: 0 0 0.6rem; font-size: 0.9rem; line-height: 1.4;
+}
+.cam-dot {
+  position: relative; flex: none; width: 9px; height: 9px; border-radius: 50%;
+  background: currentColor; color: var(--text-faint);
+}
+.cam-good .cam-dot { color: var(--live); }
+.cam-warn .cam-dot { color: var(--record); }
+.cam-stale, .cam-demo { margin: 0 0 0.6rem; font-size: 0.76rem; color: var(--text-dim); }
+.cam-demo b {
+  margin-right: 0.4rem; padding: 0.05rem 0.4rem; border-radius: 4px;
+  font-size: 0.64rem; letter-spacing: 0.08em; text-transform: uppercase;
+  color: #0b1020; background: var(--record);
+}
+
+/* How far along: filled to what has arrived, of what it takes. The paler
+   stretch past the fill is where the rest is heading at the rate so far. */
+.cam-meter { margin-top: 0.1rem; }
+.cam-meter-bar {
+  position: relative; height: 6px; border-radius: 99px; overflow: hidden;
+  background: rgba(148, 163, 184, 0.14);
+}
+.cam-meter-bar span { position: absolute; inset: 0 auto 0 0; border-radius: 99px; }
+.cam-meter-fill { background: var(--cam); }
+.cam-meter-proj { background: color-mix(in srgb, var(--cam) 28%, transparent); }
+.cam-meter-over .cam-meter-fill { background: var(--text-faint); }
+.cam-meter-text {
+  display: flex; justify-content: space-between; gap: 1rem; margin-top: 0.3rem;
+  font-family: var(--mono); font-size: 0.68rem; color: var(--text-faint);
+}
+
+/* One square per message id, 372 of them: 62 across and 6 down on a
+   desktop, 31 by 12 where there is less room. */
+.cam-grid {
+  display: grid; grid-template-columns: repeat(62, minmax(0, 1fr)); gap: 2px;
+  margin-top: 0.6rem;
+}
+.cam-grid i { display: block; aspect-ratio: 1; border-radius: 2px; }
+.cam-grid i.c, .cam-legend i.c { background: var(--cam); }
+.cam-grid i.t, .cam-legend i.t { background: color-mix(in srgb, var(--cam) 42%, transparent); }
+.cam-grid i.m, .cam-legend i.m { background: rgba(148, 163, 184, 0.2); }
+.cam-grid i.p, .cam-legend i.p { box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.2); }
+.cam-grid i.f, .cam-legend i.f { background: #fb7185; }
+/* Heard in the last half hour: the downlink, seen arriving. */
+.cam-grid i.n { animation: cam-new 1.8s ease-in-out infinite; }
+@keyframes cam-new {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 6px 1px var(--cam); background: #ccfbf1; }
+}
+.cam-legend {
+  display: flex; flex-wrap: wrap; gap: 0.25rem 0.95rem; margin-top: 0.5rem;
+  font-size: 0.68rem; color: var(--text-faint);
+}
+.cam-legend span { white-space: nowrap; }
+.cam-legend-note { color: var(--cam); }
+.cam-legend i {
+  display: inline-block; width: 8px; height: 8px; border-radius: 2px;
+  margin-right: 0.35rem; vertical-align: -1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cam-frame-coming::after, .cam-grid i.n { animation: none; }
+}
+@container (max-width: 720px) {
+  .cam-grid { grid-template-columns: repeat(31, minmax(0, 1fr)); }
+}
+/* A phone: the frame and its roll side by side, the rest below. */
+@container (max-width: 560px) {
+  .cam { grid-template-columns: minmax(0, 1fr); gap: 0.8rem; }
+  .cam-side { flex-direction: row; align-items: flex-start; }
+  .cam-frame { width: 144px; flex: none; }
+  .cam-frame-pct { font-size: 1.5rem; }
+}
+
 /* ----- records ----- */
 
 /* The tiles: one per record, lit while the map is on its pin. */

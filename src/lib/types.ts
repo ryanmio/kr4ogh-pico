@@ -102,6 +102,13 @@ export interface FlightMeta {
    * "bme280" the slot-3 message is fetched and decoded onto each fix, and
    * the Data table gains its three columns once there is a reading. */
   sensor?: "bme280" | null;
+  /** The picture format the flight's camera sends, or absent for a flight
+   * without one. With "v31" the page gets a Camera card and panel: the
+   * messages in the tracker's spare slots are fetched and decoded into
+   * pictures (lib/camera/). Such a tracker shares slot 1 between Basic
+   * Telemetry and the camera, so a full fix arrives in two cycles of six
+   * and the rest are heard as ghosts. */
+  camera?: "v31" | null;
   /** Spoofed fixes entered by hand in flights.toml, each with its
    * `spoof_note`: ones the decoder could not reach, such as a report sent
    * off its slot because the spoofer faked the tracker's clock too. Always

@@ -25,6 +25,11 @@
  * A permalink page shows its own flight and the button links to the next
  * one's permalink.
  *
+ * A flight with a camera (flights.toml, `camera`) has one more card and
+ * panel: the pictures its helper sends in the tracker's spare slots, and
+ * how far along the one in the air is. The decoder for that (lib/camera/)
+ * is loaded by such a page only, after the map has what it needs.
+ *
  * A closed flight (status "closed") is the same view with the clock
  * stopped: the committed track is final, so wspr.live is not asked and the
  * refresh timer never starts. The weather switch stays: it draws today's
@@ -197,6 +202,8 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
 <script>
   import type L from "leaflet";
   import { act, actOnce, startAnalytics } from "../lib/analytics";
+  import { CAMERA_PENDING, type CameraCard } from "../lib/camera/card";
+  import type { CameraState } from "../lib/camera/index";
   import { renderChart } from "../lib/charts";
   import { withBase } from "../lib/base";
   import { featureFromSearch, urlWithFeature } from "../lib/feature";
@@ -327,6 +334,20 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
     // pressing that card is what a reader would have done to get there.
     let metric: MetricKey = panel && isMetricKey(panel) ? panel : "altitude";
 
+    // The camera (lib/camera/), on a flight that carries one: its decoder
+    // is a chunk of its own, fetched the first time such a flight is
+    // shown. `cam` is what wspr.live has said so far, and `camPick` the
+    // picture the reader picked in the panel; none follows the newest.
+    let camMod: typeof import("../lib/camera/index") | null = null;
+    let cam: CameraState | null = null;
+    let camPick: string | null = null;
+    // The dev server can show the panel on simulated messages
+    // (`?camera=demo`), on any flight, before there is a camera flight to
+    // show it on. Not in a build.
+    const camDemo = import.meta.env.DEV
+      && new URLSearchParams(location.search).get("camera") === "demo";
+    const hasCamera = () => Boolean(meta.camera) || camDemo;
+
     const mapSlot = root.querySelector<HTMLElement>(".fv-map-slot")!;
     const ctlSlot = root.querySelector<HTMLElement>(".fv-ctl-slot")!;
     const cardsSlot = root.querySelector<HTMLElement>(".fv-cards-slot")!;
@@ -378,7 +399,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       spoofed = [];
       document.title = document.title.replace(/^[^—]*—/, `${meta.callsign} ${meta.flight_id} —`);
       cardsSlot.innerHTML = sidebarHtml(meta, track, units, null, {
-        pending: true, records: recordsInfo(),
+        pending: true, records: recordsInfo(), camera: cameraCardInfo(),
       });
     }
     // Another flight's committed record, or this one's as it was decoded:
@@ -870,7 +891,8 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
     /** The card whose panel is open; the highlight promises details below,
      * so it must not light up for coloring alone. */
     function activeCard(): ActiveCard {
-      if (panel === "tracker" || panel === "status" || panel === "records") return panel;
+      if (panel === "tracker" || panel === "status" || panel === "records"
+        || panel === "camera") return panel;
       return panel && isMetricKey(panel) ? panel : null;
     }
 
@@ -961,7 +983,73 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
 
     function renderSidebar() {
       cardsSlot.innerHTML = sidebarHtml(meta, track, units, activeCard(), {
-        ghosts, spoofed, records: recordsInfo(),
+        ghosts, spoofed, records: recordsInfo(), camera: cameraCardInfo(),
+      });
+    }
+
+    // ---------- camera ----------
+
+    /** What the Camera card says, or nothing on a flight without one. */
+    function cameraCardInfo(): CameraCard | undefined {
+      if (!hasCamera()) return undefined;
+      return camMod && cam
+        ? camMod.cameraCard(cam.view, { ended: ended(), error: cam.error })
+        : CAMERA_PENDING;
+    }
+
+    /** Ask wspr.live about the camera, alongside the track's own refresh
+     * and never in its way: the map does not wait for this, and a failure
+     * here changes nothing but the card. Redraws the card, and the panel
+     * if it is the one open, when the answer changed anything. */
+    let cameraBusy = false;
+    async function updateCamera() {
+      if (!hasCamera() || cameraBusy) return;
+      cameraBusy = true;
+      try {
+        camMod ??= await import("../lib/camera/index");
+        const before = cam;
+        if (import.meta.env.DEV && camDemo) {
+          if (!cam) {
+            const file = await import("../../dev/fixtures/camera-demo.json");
+            cam = camMod.demoState(file.default as never);
+          }
+        } else {
+          cam = await camMod.refreshCamera(meta, cam ?? camMod.EMPTY);
+        }
+        if (cam !== before) {
+          renderSidebar();
+          if (panel === "camera") renderPanel();
+        }
+      } catch {
+        // The chunk did not arrive, or the decoder threw on something no
+        // flight has sent before. The card keeps saying what it said.
+      } finally {
+        cameraBusy = false;
+      }
+    }
+
+    function cameraPanelBody() {
+      if (!hasCamera()) {
+        panelTitle.textContent = "Camera";
+        panelBody.innerHTML = '<p class="empty-note">This flight carries no camera.</p>';
+        return;
+      }
+      if (!camMod) {
+        panelTitle.textContent = "Camera";
+        panelBody.innerHTML = '<p class="empty-note">Loading the camera&hellip;</p>';
+        return;
+      }
+      const view = cam?.view ?? null;
+      const heard = heardBounds(track, ghosts, spoofed);
+      panelTitle.textContent = camMod.cameraPanelTitle(view, camPick);
+      setPanelInfo(camMod.cameraPanelInfo());
+      panelBody.innerHTML = camMod.cameraPanelHtml(view, {
+        now: Date.now(), ended: ended(), units, pick: camPick,
+        trackerHeardMs: heard ? parseUtc(heard.lastUtc).getTime() : null,
+        urlFor: camMod.pictureUrl,
+        fileFor: (p) => `${meta.callsign}-${meta.flight_id}-picture-${p.index}.jpg`,
+        moreButton: moreButton(), detailsOpen,
+        error: cam?.error ?? false, demoCredit: cam?.demoCredit ?? null,
       });
     }
 
@@ -1255,7 +1343,11 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
             class="linklike" data-spoof-toggle>${
               spoofMode === "show" ? "hide" : "show on map"}</button>`)
           : "",
-        mini("Cadence", "every 10 min in sunlight"),
+        // A camera flight gives slot 1 to the camera four cycles in six,
+        // so its full reports come in the other two.
+        mini("Cadence", meta.camera
+          ? "every 10 min in sunlight, full position in 2 of 6"
+          : "every 10 min in sunlight"),
         wake ? mini("Longest silence", `${fmtDuration(longest)} (overnight)`) : "",
       ];
       panelBody.innerHTML =
@@ -1294,6 +1386,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       downloadBtn.hidden = panel !== "data";
       // The table fills the desktop panel and scrolls under its own header.
       panelEl.classList.toggle("is-table", panel === "data");
+      panelEl.classList.toggle("is-camera", panel === "camera");
       if (isMetric) {
         const key = panel as MetricKey;
         panelTitle.textContent = METRICS[key].label;
@@ -1346,6 +1439,8 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
         panelBody.innerHTML = trackerDetailsHtml(meta.tracker, {
           more: moreButton(), open: detailsOpen,
         });
+      } else if (panel === "camera") {
+        cameraPanelBody();
       } else if (panel === "records") {
         const all = summaries();
         panelTitle.textContent = `Records · ${all.length} flights`;
@@ -1515,6 +1610,18 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
         if (detailsOpen) act("Panel details", { panel: panel ?? "", flight: meta.flight_id });
         return;
       }
+      // A picture picked from the camera panel's roll.
+      const thumb = (ev.target as HTMLElement).closest<HTMLElement>("[data-cam-pick]");
+      if (thumb) {
+        camPick = thumb.dataset.camPick ?? null;
+        act("Camera picture", { flight: meta.flight_id });
+        renderPanel();
+        return;
+      }
+      if ((ev.target as HTMLElement).closest(".cam-save")) {
+        act("Camera save", { flight: meta.flight_id });
+        return;
+      }
       if (!(ev.target as HTMLElement).closest("[data-spoof-toggle]")) return;
       spoofMode = spoofMode === "show" ? "hide" : "show";
       act("Spoofing", { mode: spoofMode, flight: meta.flight_id });
@@ -1648,6 +1755,8 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
     // both ask in the same moment.
     let updating = false;
     async function update() {
+      // The camera has its own answer to wait for, and waits for it alone.
+      void updateCamera();
       if (ended()) {
         // Nothing to ask about this flight: the committed track is the
         // whole of it. A live flight overlaid on it still moves.

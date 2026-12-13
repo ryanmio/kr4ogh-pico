@@ -17,12 +17,13 @@
 import { isMetricKey, type MetricKey } from "./metrics";
 
 /** Everything the bottom panel can show: a metric's chart, or one of the
- * fixed panels behind the status card, the tracker card, the records card
- * and the chips under the cards. */
+ * fixed panels behind the status card, the tracker card, the camera card
+ * (on a flight that carries one), the records card and the chips under the
+ * cards. */
 export type PanelKind =
-  | MetricKey | "status" | "tracker" | "records" | "data" | "about";
+  | MetricKey | "status" | "tracker" | "camera" | "records" | "data" | "about";
 
-const FIXED = ["status", "tracker", "records", "data", "about"] as const;
+const FIXED = ["status", "tracker", "camera", "records", "data", "about"] as const;
 
 export function isPanelKind(v: unknown): v is PanelKind {
   return isMetricKey(v) || (FIXED as readonly unknown[]).includes(v);
@@ -39,6 +40,7 @@ const ALIASES: Record<string, PanelKind | null> = {
   signal: "status",
   telemetry: "data",
   record: "records",
+  cam: "camera", picture: "camera", pictures: "camera",
   none: null, n: null, off: null, closed: null,
 };
 

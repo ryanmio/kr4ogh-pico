@@ -368,6 +368,56 @@ that is on the map.
 npm run records-check   # the records as the site would show them
 ```
 
+## The camera
+
+A flight whose `flights.toml` entry says `camera = "v31"` carries the
+camera helper, and its page gets a Camera card under the Signal card and a
+Camera panel (`?p=camera`). No other flight has either, and a page showing
+one never downloads the camera code: the page opens `src/lib/camera/` with
+a dynamic import, only when the flight has the field.
+
+The camera sends a 96 × 96 grey picture in the tracker's spare slots (1, 2
+and 3 of each 10-minute cycle), 22 bits a message. A picture is 372
+messages and any 192 or so rebuild it, so it takes days. There is no
+partial picture: the panel shows how many messages are in, and the picture
+itself when the file is whole and passes its check.
+
+- **One query per refresh**, beside the tracker's own: one row per message
+  heard in the camera slots, on the channel's lane (± 50 Hz), with the
+  number of stations that heard it. Two stations or more is a confirmed
+  message; one is tentative and counts once the rest agree with it.
+- **Decoded in the browser**, by a port of the camera project's reference
+  decoder (`v31.ts`, `messages.ts`). A whole flight decodes in a few tens
+  of milliseconds, so the rows are the only state and the view is rebuilt
+  from them.
+- **The card** says which picture is coming and how far along it is, or
+  how many are whole. **The panel** has the picture (or a ring with the
+  share that is in), a roll of every picture heard, one sentence on
+  whether the camera is doing what it should, and a grid with one square
+  per message: heard by two stations, by one, sent and not heard, not sent
+  yet.
+- **The first hours** of a picture have nothing on the grid. A message
+  carries only the last six bits of its number; the rest comes from a
+  status message, sent once in every 47. Until one is heard the messages
+  are counted ("33 of ~192") and not placed.
+- A closed flight is asked once. Nothing about the camera is committed to
+  the repository or touched by the daily refresh.
+
+On a camera flight the tracker gives up slot 1 to the camera in four
+cycles of six, so a full position (grid square plus Basic Telemetry) comes
+in two cycles of six and the rest show as grid-square-only reports.
+
+```sh
+npm run camera-check    # the port against the reference, and its speed
+```
+
+`dev/fixtures/camera-v31-vectors.json` is written by the camera project's
+`tools/dashboard_fixtures.py`: simulated flights as the rows the query
+returns, with what the Python decoder made of each. Any divergence fails
+the check. On the dev server, `/live/<id>/?camera=demo&p=camera` shows the
+panel on a simulated flight (`dev/fixtures/camera-demo.json`, not in a
+build).
+
 ## The decoder
 
 `src/lib/wspr/` is a TypeScript port of the Python in `tool/picolog/` —

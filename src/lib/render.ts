@@ -6,6 +6,7 @@ import {
   fmtDuration, fmtInt, fmtLocal, fmtLocalDay, fmtRelative, fmtUtc,
   haversineKm, isInferred, parseUtc, trackStats,
 } from "./format";
+import { CAMERA_PENDING, cameraCardHtml, type CameraCard } from "./camera/card";
 import { heardBounds, waypoints } from "./ghosts";
 import { METRICS, type MetricKey } from "./metrics";
 import { RECORDS, type FlightSummary, type Holders, type RecordKey } from "./records";
@@ -64,9 +65,9 @@ const ICONS: Record<MetricKey, string> = {
     '<path d="M6.2 15.3a8 8 0 0 1 0-11.6M17.8 3.7a8 8 0 0 1 0 11.6"/></svg>',
 };
 
-/** Which card is lit: a metric card, the tracker, status or records card,
- * or none. */
-export type ActiveCard = MetricKey | "tracker" | "status" | "records" | null;
+/** Which card is lit: a metric card, the tracker, status, camera or
+ * records card, or none. */
+export type ActiveCard = MetricKey | "tracker" | "status" | "camera" | "records" | null;
 
 const TRACKER_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
@@ -128,6 +129,9 @@ export function sidebarHtml(
   opts: {
     pending?: boolean; ghosts?: GhostPoint[]; spoofed?: TrackPoint[];
     records?: RecordsCardInfo;
+    /** What the Camera card says. Left out, a flight with a camera gets
+     * the "listening" card, and a flight without one gets no card. */
+    camera?: CameraCard;
   } = {},
 ): string {
   const ended = meta.status === "closed";
@@ -136,6 +140,11 @@ export function sidebarHtml(
   // Last in the column: it is about every flight, not a reading from this
   // one, and it is there whatever state this flight's own cards are in.
   const records = opts.records ? recordsCard(opts.records, ended, active) : "";
+  // Only on a flight that carries a camera (flights.toml, `camera`). It
+  // sits right under the Signal card, and is there even before the first
+  // fix: the camera's messages do not wait for the telemetry's.
+  const camera = meta.camera || opts.camera
+    ? cameraCardHtml(opts.camera ?? CAMERA_PENDING, active === "camera") : "";
   // The tracker card leads: it is what the header used to say (who this
   // is), shaped like every other card, and pressing it opens the build
   // details panel.
@@ -157,7 +166,7 @@ export function sidebarHtml(
   // The home page switching to another flight: its track is on the way.
   if (opts.pending) {
     return tracker + `<div class="fv-status"><p class="empty-note">Loading the
-      track&hellip;</p></div>` + records;
+      track&hellip;</p></div>` + camera + records;
   }
   const s = trackStats(track, waypoints(track, ghosts, opts.spoofed ?? []));
   if (!s) {
@@ -172,7 +181,8 @@ export function sidebarHtml(
         fix.`
       : `No decoded telemetry yet. The tracker reports every 10 minutes once
         it has sun and a GPS fix.`;
-    return tracker + `<div class="fv-status"><p class="empty-note">${note}</p></div>` + records;
+    return tracker + `<div class="fv-status"><p class="empty-note">${note}</p></div>`
+      + camera + records;
   }
   // Spoofed fixes count here: the tracker was heard, and "Heard 2 min
   // ago" is true while its GPS is being lied to.
@@ -205,7 +215,7 @@ export function sidebarHtml(
         · ${fmtInt(s.points)} reports</span>
     </span>
     <span class="fv-card-chevron" aria-hidden="true">&rsaquo;</span>
-  </button>
+  </button>${camera}
   <p class="fv-hint">Tap a stat to color the map by it and see its chart</p>`;
 
   // The newest fix, read by every card below but Journey, may be inferred.

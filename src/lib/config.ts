@@ -27,7 +27,7 @@ const LAUNCH_UTC = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 const FLIGHT_FIELDS = new Set([
   "flight_id", "callsign", "band", "channel", "active", "launch_utc", "end_utc",
   "launch_lat", "launch_lon", "status", "close_reason", "float_m", "tracker",
-  "sensor", "spoofed",
+  "sensor", "camera", "spoofed",
 ]);
 const GRID6 = /^[A-R]{2}[0-9]{2}[a-x]{2}$/i;
 const SPOOFED_NUMBERS = [
@@ -37,6 +37,11 @@ const SPOOFED_FIELDS = new Set(["utc", "grid6", "note", ...SPOOFED_NUMBERS]);
 /** Sensors a tracker can declare. "bme280" is the Petrel tracker's board
  * sensor, sent as extended telemetry in slot 3 (lib/wspr/decode.ts). */
 const SENSORS = ["bme280"] as const;
+
+/** Picture formats a flight's camera can declare. "v31" is the 22-bit
+ * any-order format of the kr4ogh-camera project, sent in
+ * slots 1 to 3 (lib/camera/v31.ts). */
+const CAMERAS = ["v31"] as const;
 
 type Table = Record<string, unknown>;
 
@@ -148,6 +153,11 @@ function flight(entry: unknown, index: number): FlightMeta {
     fail(`${where}.sensor`, `must be one of ${JSON.stringify(SENSORS)}, or left out`);
   }
 
+  const camera = optionalText(entry, where, "camera");
+  if (camera !== null && !(CAMERAS as readonly string[]).includes(camera)) {
+    fail(`${where}.camera`, `must be one of ${JSON.stringify(CAMERAS)}, or left out`);
+  }
+
   let tracker: Record<string, string> | undefined;
   if (entry.tracker !== undefined) {
     if (!isTable(entry.tracker)) {
@@ -188,6 +198,7 @@ function flight(entry: unknown, index: number): FlightMeta {
     float_m: floatM,
     ...(tracker ? { tracker } : {}),
     ...(sensor ? { sensor: sensor as (typeof SENSORS)[number] } : {}),
+    ...(camera ? { camera: camera as (typeof CAMERAS)[number] } : {}),
     ...(spoofed.length ? { spoofed } : {}),
   };
 }

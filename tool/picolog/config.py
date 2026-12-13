@@ -29,6 +29,10 @@ _FLIGHT_FIELDS = {
     "flight_id", "callsign", "band", "channel", "active", "launch_utc", "end_utc",
     "launch_lat", "launch_lon", "status", "close_reason", "float_m", "tracker",
     "sensor",
+    # The picture format of a flight's camera. Site-only so far: the page
+    # fetches and decodes the camera's messages itself (src/lib/camera/),
+    # so the tool checks the value and reads nothing from it.
+    "camera",
     # [[flights.spoofed]]: fixes set aside as spoofed by hand. Site-only:
     # the tool never decodes them, so it accepts them and reads nothing from
     # them; src/lib/config.ts validates them, and the site build fails on a
@@ -39,6 +43,9 @@ _FLIGHT_FIELDS = {
 # Sensors a tracker can declare. "bme280" is the Petrel tracker's board
 # sensor, sent as extended telemetry in slot 3 (decode.decode_bme280_slot3).
 SENSORS = ("bme280",)
+
+# Picture formats a flight's camera can declare (src/lib/config.ts, CAMERAS).
+CAMERAS = ("v31",)
 
 
 class ConfigError(ValueError):
@@ -79,6 +86,10 @@ class Flight:
     # "bme280" the slot-3 message is pulled, decoded and attached to each
     # fix as pressure, board temperature and humidity.
     sensor: str | None = None
+    # The picture format the flight's camera sends, or None. The site shows
+    # a Camera card and panel for such a flight; the tool does not read the
+    # camera's messages.
+    camera: str | None = None
 
     @property
     def band_code(self) -> int:
@@ -220,6 +231,10 @@ def _flight(entry: object, index: int) -> Flight:
     if sensor is not None and sensor not in SENSORS:
         _fail(f"{where}.sensor", f'must be one of {list(SENSORS)}, or left out')
 
+    camera = _optional_str(entry, where, "camera")
+    if camera is not None and camera not in CAMERAS:
+        _fail(f"{where}.camera", f'must be one of {list(CAMERAS)}, or left out')
+
     tracker = entry.get("tracker")
     if tracker is not None:
         if not isinstance(tracker, dict):
@@ -249,6 +264,7 @@ def _flight(entry: object, index: int) -> Flight:
         float_m=float_m,
         tracker=tracker,
         sensor=sensor,
+        camera=camera,
     )
 
 

@@ -240,3 +240,30 @@ band = "20m"
 channel = 206
 sensor = "dht22"
 """))
+
+
+def test_camera_field(tmp_path):
+    flights = load_flights(write(tmp_path, SITE + """
+[[flights]]
+flight_id = "C1"
+callsign = "N0CALL"
+band = "20m"
+channel = 206
+camera = "v31"
+
+[[flights]]
+flight_id = "F1"
+callsign = "N0CALL"
+band = "20m"
+channel = 348
+"""))
+    assert flights[0].camera == "v31" and flights[1].camera is None
+    with pytest.raises(ConfigError, match=r"C1\.camera"):
+        load_flights(write(tmp_path, SITE + """
+[[flights]]
+flight_id = "C1"
+callsign = "N0CALL"
+band = "20m"
+channel = 206
+camera = "v9"
+"""))

@@ -184,6 +184,7 @@ npm run build      # static output in dist/
 npm run check      # types
 npm run verify     # the TypeScript decoder against the Python decoder's vector
 npm run waypoint-check  # the rule that routes the track through ghosts
+npm run camera-check    # the camera picture decoder against its reference
 ```
 
 The tool, from the repository root:
