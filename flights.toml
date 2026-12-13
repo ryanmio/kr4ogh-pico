@@ -347,3 +347,36 @@ voltage_v = 4.15
 temperature_c = -17
 rx_station_count = 17
 note = "clock ran 2 min slow, position faked"
+
+# JP-09 Cam launched 2026-12-13 13:25 UTC (8:25 AM EST) from South
+# Jefferson Park, Summit Point. First camera flight: Traquito Jetpack
+# JP-09 + HM01B0 camera + RP2040-Zero helper. 6.4 g free lift, 99%
+# helium (Roberts Oxygen), same as PT-02. Released before solar
+# power-on, under a broken mid-level cloud deck (~9-12k ft); C5f
+# override. Camera ALT_MIN 8,000 m. Reuses channel 206; PT01 carries
+# an end_utc so the two stay separate flights.
+[[flights]]
+flight_id = "JP09CAM"
+callsign = "KR4OGH"
+band = "20m"
+channel = 206
+launch_utc = "2026-12-13 13:25:00"
+launch_lat = 39.2645
+launch_lon = -77.9759
+float_m = 10300
+camera = "v31"
+
+[flights.tracker]
+"Board" = "Traquito Jetpack (RP2040) + HM01B0 camera + RP2040-Zero helper"
+"Serial" = "JP-09"
+"Mass as flown" = "22.3 g"
+"Power" = "solar only — no battery"
+"Transmit power" = "20 mW"
+"Antenna" = "20 m half-wave dipole"
+"Balloon" = "CYMYLAR 60″ clear 4D sphere"
+"Free lift" = "6.4 g of 99% helium"
+"Launched" = "2026-12-13 13:25 UTC · South Jefferson Park, Summit Point, WV"
+"Mode" = "WSPR + U4B telemetry + camera"
+"Frequency" = "14.097060 MHz (20 m)"
+"Channel" = "206"
+"Schedule" = "every 10 min from :00 (telemetry at :02)"
