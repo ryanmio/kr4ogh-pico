@@ -117,6 +117,64 @@ function baseStyle(): StyleSpecification {
   };
 }
 
+/** A longitude brought into [-180, 180). */
+function wrapLon(lon: number): number {
+  return ((((lon + 180) % 360) + 360) % 360) - 180;
+}
+
+/** How far from the main world a line may run. MapLibre's GeoJSON tiler
+ * folds one world copy either side back onto the sphere and drops whatever
+ * lies beyond: a track unwrapped through its second lap, past 540 degrees,
+ * simply vanishes there. */
+const TILER_LON_LIMIT = 540;
+
+/** An unwrapped line cut into pieces the tiler keeps: each piece is shifted
+ * by whole turns to start in the main world, and a new one begins, from
+ * the point before, wherever the line would run out of reach. The pieces
+ * share their seam points, so the line drawn is unbroken. */
+function foldLine(coords: number[][]): number[][][] {
+  const pieces: number[][][] = [];
+  let piece: number[][] = [];
+  let shift = 0;
+  coords.forEach(([lon, lat], i) => {
+    if (i === 0) shift = lon! - wrapLon(lon!);
+    else if (Math.abs(lon! - shift) > TILER_LON_LIMIT) {
+      const [pLon, pLat] = coords[i - 1]!;
+      if (piece.length >= 2) pieces.push(piece);
+      shift = pLon! - wrapLon(pLon!);
+      piece = [[pLon! - shift, pLat!]];
+    }
+    piece.push([lon! - shift, lat!]);
+  });
+  if (piece.length >= 2) pieces.push(piece);
+  return pieces;
+}
+
+/** Bring every GeoJSON source in the style within the tiler's reach: points
+ * wrapped into the main world, lines folded (foldLine). Positions are
+ * worked out unwrapped, so a line is continuous through the date line and
+ * every lap; this is the last step before MapLibre sees them. */
+function foldWorlds(style: StyleSpecification): void {
+  for (const src of Object.values(style.sources)) {
+    if (src.type !== "geojson" || typeof src.data !== "object") continue;
+    const f = src.data as GeoJSON.Feature;
+    const g = f.geometry;
+    if (g.type === "Point") {
+      g.coordinates = [wrapLon(g.coordinates[0]!), g.coordinates[1]!];
+    } else if (g.type === "MultiPoint") {
+      g.coordinates = g.coordinates.map(([lon, lat]) => [wrapLon(lon!), lat!]);
+    } else if (g.type === "LineString" || g.type === "MultiLineString") {
+      const lines = g.type === "LineString" ? [g.coordinates] : g.coordinates;
+      f.geometry = { type: "MultiLineString", coordinates: lines.flatMap(foldLine) };
+    }
+  }
+}
+
+/** A marker's position, wrapped into the main world. */
+function at(lon: number, lat: number): [number, number] {
+  return [wrapLon(lon), lat];
+}
+
 /** Every position the globe draws, unwrapped, with the balloon last. */
 interface Positions {
   lons: number[];
@@ -486,6 +544,11 @@ function aimCamera(
     return;
   }
   const r = fitRegion(pos.fitLats, pos.fitLons);
+  // The same box a whole number of turns over, so it starts in the main
+  // world the folded lines are drawn in.
+  const turn = r.west - wrapLon(r.west);
+  r.west -= turn;
+  r.east -= turn;
   map.fitBounds(
     [[r.west, Math.max(r.south, -85)], [r.east, Math.min(r.north, 85)]],
     {
@@ -661,6 +724,7 @@ export function renderGlobe(
       here: pos.here ?? overlays.at(-1)?.pos.here ?? null,
     };
 
+  foldWorlds(style);
   const map = new MapGL({
     container: el,
     style,
@@ -688,7 +752,7 @@ export function renderGlobe(
       `<span class="overlay-label${onOverlayClick ? " overlay-label-link" : ""}" ` +
       `style="position:absolute;left:28px;top:3px">${id.replace(/[<>&]/g, "")}</span>`;
     new Marker({ element: icon })
-      .setLngLat([x.pos.here!.lon, x.pos.here!.lat])
+      .setLngLat(at(x.pos.here!.lon, x.pos.here!.lat))
       .addTo(map);
     if (!onOverlayClick) return;
     icon.title = `${x.o.meta.callsign} ${id} · click to open`;
@@ -716,7 +780,7 @@ export function renderGlobe(
       `<span class="record-pin${m.focus ? " record-pin-focus" : ""}">${RECORD_PIN_SVG}</span>` +
       `<span class="overlay-label record-label${m.focus ? " record-label-focus" : ""}" ` +
       `style="position:absolute;left:${size + 4}px;top:${size / 2 - 9}px">${esc(m.label)}</span>`;
-    new Marker({ element: el }).setLngLat([m.lon, m.lat]).addTo(map);
+    new Marker({ element: el }).setLngLat(at(m.lon, m.lat)).addTo(map);
   }
 
   if (w && wakeAt) {
@@ -725,7 +789,7 @@ export function renderGlobe(
     el.style.width = el.style.height = "14px";
     el.title = `Expected wake ~${fmtLocal(w.point.utc)}`;
     el.innerHTML = `<span class="wake-sun">${WAKE_SUN_SVG}</span>`;
-    new Marker({ element: el }).setLngLat(wakeAt).addTo(map);
+    new Marker({ element: el }).setLngLat(at(...wakeAt)).addTo(map);
   }
 
   if (pos.here) {
@@ -736,7 +800,7 @@ export function renderGlobe(
     icon.innerHTML = `<span class="last-pos-pulse${
       meta.status === "closed" ? " last-pos-still" : ""}"></span>`;
     new Marker({ element: icon })
-      .setLngLat([pos.here.lon, pos.here.lat])
+      .setLngLat(at(pos.here.lon, pos.here.lat))
       .addTo(map);
   }
 
