@@ -186,6 +186,34 @@ export function flightLine(track: TimedPoint[], lons: number[], via: Via[] = [])
   return out;
 }
 
+/** The stretch of flightLine from fix `from` to fix `to` (track indexes,
+ * both included): the picked days of a long flight on their own. Cut
+ * from the whole line's anchors, not drawn through the stretch's fixes
+ * alone, so it is the very same curve -- each bend across a night still
+ * takes its headings from both sides, and a ghost routed through a
+ * silence inside the stretch is still on it. */
+export function flightLineBetween(
+  track: TimedPoint[], lons: number[], via: Via[], from: number, to: number,
+): number[][] {
+  const anchors = anchorsOf(track, lons, via);
+  // Fixes are the anchors that are not ghosts, in track order.
+  let a = -1;
+  let b = -1;
+  for (let i = 0, k = 0; i < anchors.length && b < 0; i++) {
+    if (anchors[i]!.coarse) continue;
+    if (k === from) a = i;
+    if (k === to) b = i;
+    k++;
+  }
+  if (a < 0 || b < 0) return [];
+  const out: number[][] = [];
+  for (let i = a; i <= b; i++) {
+    if (i > a) between(out, anchors, i);
+    out.push([anchors[i]!.lon, anchors[i]!.lat]);
+  }
+  return out;
+}
+
 /** flightLine cut into its stretches, each from one position to the next,
  * for whatever needs to say where and when along the line something
  * happened. */

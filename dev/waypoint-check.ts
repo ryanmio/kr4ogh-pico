@@ -17,6 +17,9 @@
  * 3. PT-02's two days over the Gulf of Alaska, replayed: nothing moves
  *    while the ghosts are the newest reports, and the track runs through
  *    both squares once the fixes come back.
+ * 5. The days picked on a chart: the line the map draws for them alone is
+ *    the whole line's own stretch from their first fix to their last, so
+ *    a bend across a night inside them is the curve it always was.
  * 4. The attack. A false square is put at every grid square on Earth, in
  *    every silence of every flight, and every one the rule accepts has to
  *    be inside the corridor the fixes allow. Then the same with a spoofed
@@ -27,7 +30,8 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { flightLegs, flightLine, unwrapLons } from "../src/lib/basemap";
+import { flightLegs, flightLine, flightLineBetween, unwrapLons } from "../src/lib/basemap";
+import { daysWithData, flightDays, spanIndexes } from "../src/lib/days";
 import { haversineKm, parseUtc, trackStats } from "../src/lib/format";
 import {
   heardUntil, lastKnown, trailingGhosts, unwrapGhostLons, WAYPOINT_GAP_MS,
@@ -209,8 +213,10 @@ for (const id of ids) {
   // waypoint rule.
   const k = lastKnown(track, ghosts);
   const newest = tail.at(-1) ?? track.at(-1);
-  check(k?.utc === newest?.utc && k?.coarse === (tail.length > 0),
-    `the beacon is on the newest report, ${tail.length ? "a ghost" : "a fix"}, as before`);
+  // A flight not heard from yet (a launch just added) has no beacon at all.
+  check(newest ? k?.utc === newest.utc && k?.coarse === (tail.length > 0) : !k,
+    newest ? `the beacon is on the newest report, ${tail.length ? "a ghost" : "a fix"}, as before`
+      : "nothing heard yet, and no beacon");
   const plainKm = trackStats(track)?.distanceKm ?? 0;
   const routedKm = trackStats(track, way)?.distanceKm ?? 0;
   check(routedKm >= plainKm - 1e-6 && (way.length > 0 || routedKm === plainKm),
@@ -339,6 +345,43 @@ console.log("\n4. A false square, anywhere on Earth\n");
     check(!fake(64.5, -149), "one 1,000 km north, in the Alaskan interior, is refused");
     check(fake(55.5, -131), "and CO45 itself is taken");
   }
+}
+
+console.log("\n5. The days picked, cut from the line\n");
+for (const id of ids) {
+  const { track, ghosts, spoofed } = load(id);
+  const lons = unwrapLons(track);
+  const way = waypoints(track, ghosts, spoofed);
+  const wayLons = unwrapGhostLons(track, lons, way);
+  const via = way.map((g, i) => ({ utc: g.utc, lat: g.lat, lon: wayLons[i]! }));
+  const whole = flightLine(track, lons, via).map(key);
+  // Where each fix is on the line, walked in order: two fixes in one grid
+  // square are the same point, and only the order tells them apart.
+  const vertex: number[] = [];
+  for (let k = 0; k < whole.length && vertex.length < track.length; k++) {
+    const v = vertex.length;
+    if (whole[k] === key([lons[v]!, track[v]!.lat])) vertex.push(k);
+  }
+  const at = (i: number) => vertex[i]!;
+  const of = flightDays(track);
+  const avail = daysWithData(of);
+  // Every day alone, every run of three, and the whole flight as one span.
+  const spans = [
+    ...avail.map((d) => ({ from: d, to: d })),
+    ...avail.map((d) => ({ from: d, to: d + 2 })),
+    { from: 1, to: avail.at(-1) ?? 1 },
+  ];
+  let bad = 0;
+  let n = 0;
+  for (const span of spans) {
+    const ix = spanIndexes(of, span);
+    if (!ix) continue;
+    n++;
+    const got = flightLineBetween(track, lons, via, ix[0], ix[1]).map(key);
+    const want = whole.slice(at(ix[0]), at(ix[1]) + 1);
+    if (got.length < 2 || got.join("|") !== want.join("|")) bad++;
+  }
+  check(bad === 0, `${id}: ${n} spans of days, each the whole line's own stretch`);
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

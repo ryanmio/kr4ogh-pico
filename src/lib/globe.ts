@@ -26,7 +26,7 @@ setWorkerUrl(workerUrl);
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { StyleSpecification } from "@maplibre/maplibre-gl-style-spec";
 import {
-  fitRegion, flightLine, greatCircleLine, LABEL_URL, TILE_ATTRIBUTION, TILE_URL,
+  fitRegion, flightLine, flightLineBetween, greatCircleLine, LABEL_URL, TILE_ATTRIBUTION, TILE_URL,
   unwrapLons, type Via,
 } from "./basemap";
 import { foldCredits } from "./credits";
@@ -262,12 +262,21 @@ const SPOOF_COLOR = "#fb7185";
 /** The launch dot, the cased track line, the ghosts with their dashed
  * tail, and the newest report, as style sources and layers. Same colours
  * and weights as the flat map, and the same dark casing, for the same
- * reason: over imagery or weather a lone thin grey line vanishes. */
+ * reason: over imagery or weather a lone thin grey line vanishes.
+ *
+ * With days picked (`focus`) the line, the ghosts and the tail are cut to
+ * them as on the flat map (see MapOptions.focus there). */
 function addTrack(
   style: StyleSpecification, meta: FlightMeta, track: TrackPoint[],
-  ghosts: GhostPoint[], pos: Positions,
+  ghosts: GhostPoint[], pos: Positions, focus: [number, number] | null,
 ): void {
   const { lons, ghostLons, here } = pos;
+  const reachesNow = !focus || focus[1] === track.length - 1;
+  // The ghosts heard during the days picked, or after them when they run
+  // up to now; the one the balloon is on stays whatever is picked.
+  const keep = ghosts.map((g, i) => !focus ||
+    (here?.coarse && i === ghosts.length - 1) ||
+    (g.utc >= track[focus[0]]!.utc && (reachesNow || g.utc <= track[focus[1]]!.utc)));
   if (meta.launch_lat != null && meta.launch_lon != null) {
     style.sources.launch = {
       type: "geojson",
@@ -293,7 +302,7 @@ function addTrack(
         type: "Feature", properties: {},
         geometry: {
           type: "MultiPoint",
-          coordinates: ghosts.map((g, i) => [ghostLons[i]!, g.lat]),
+          coordinates: ghosts.flatMap((g, i) => keep[i] ? [[ghostLons[i]!, g.lat]] : []),
         },
       },
     };
@@ -313,7 +322,9 @@ function addTrack(
         type: "Feature", properties: {},
         geometry: {
           type: "LineString",
-          coordinates: flightLine(track, lons, pos.via),
+          coordinates: focus
+            ? flightLineBetween(track, lons, pos.via, focus[0], focus[1])
+            : flightLine(track, lons, pos.via),
         },
       },
     };
@@ -326,7 +337,7 @@ function addTrack(
   }
   // The dashed tail from the last fix out along the ghosts heard since,
   // for the reason the flat map gives: a square is not a fix.
-  const tail = trailingGhosts(track, ghosts);
+  const tail = reachesNow ? trailingGhosts(track, ghosts) : [];
   if (tail.length) {
     const from = ghosts.length - tail.length;
     const coords = [
@@ -597,8 +608,8 @@ export interface GlobeOpts {
   /** Where records were set, a star and a label each, as on the flat map. */
   marks?: MapMark[];
   /** The days being read, as on the flat map: first and last index of
-   * their fixes. The globe has no spots to pick out, so it only turns to
-   * face that stretch. */
+   * their fixes. The globe has no spots to pick out; it turns to face that
+   * stretch and draws the line along it alone. */
   focus?: [number, number] | null;
   /** Height of whatever floats over the bottom of the globe, as on the
    * flat map. */
@@ -697,8 +708,12 @@ export function renderGlobe(
     .map((o) => ({ o, pos: positions(o.track, o.ghosts, waypoints(o.track, o.ghosts, o.spoofed)) }))
     .filter((x) => x.pos.here);
   overlays.forEach((x, n) => addOverlay(style, x.o, x.pos, n));
-  addTrack(style, meta, track, ghosts, pos);
-  if (opts.spoofed?.length) addSpoofed(style, track, pos, opts.spoofed);
+  const focus = opts.focus && track.length ? opts.focus : null;
+  addTrack(style, meta, track, ghosts, pos, focus);
+  // Only the detours that leave and rejoin the stretch picked.
+  const spoofed = (opts.spoofed ?? []).filter((p) => !focus ||
+    (p.utc > track[focus[0]]!.utc && p.utc < track[focus[1]]!.utc));
+  if (spoofed.length) addSpoofed(style, track, pos, spoofed);
   // From the last full fix, where the prediction starts, not a newer ghost.
   const fc = opts.forecast && pos.lons.length
     ? forecastCoords(opts.forecast, pos.lons.at(-1)!) : [];
@@ -710,7 +725,6 @@ export function renderGlobe(
     ? [unwrapNear(w.point.lon, fc[w.index]![0]), w.point.lat] : null;
   // The fit covers the overlays too, this flight's balloon still last. Not
   // the forecast: the opening view is the flight, as on the flat map.
-  const focus = opts.focus && track.length ? opts.focus : null;
   const fit: Positions = focus
     ? {
       ...pos,

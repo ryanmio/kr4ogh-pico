@@ -14,7 +14,7 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import {
-  fitRegion, flightLine, greatCircleLine, LABEL_URL, TILE_ATTRIBUTION, TILE_URL,
+  fitRegion, flightLine, flightLineBetween, greatCircleLine, LABEL_URL, TILE_ATTRIBUTION, TILE_URL,
   unwrapLons,
 } from "./basemap";
 import { foldCredits } from "./credits";
@@ -63,8 +63,11 @@ export interface MapOptions {
   /** The days being read (lib/days.ts), as the first and last index of
    * their fixes in the track. The view is fitted to that stretch, only its
    * spots are drawn, and the colours and the legend run over its values
-   * alone, as the chart's own axis does. The line still shows the whole
-   * flight, so the stretch has its place in it. */
+   * alone, as the chart's own axis does. The line is cut to that stretch
+   * too, and the ghosts to the ones heard during it: after a few laps of
+   * the globe the whole line crosses the same oceans again and again, and
+   * the days asked for were lost in it. The launch, the balloon now and
+   * the forecast stay, as the two ends of the story and what comes next. */
   focus?: [number, number] | null;
   /** Height in pixels of whatever floats over the bottom of the map (the
    * open panel), so a focused stretch is not fitted in underneath it. */
@@ -125,9 +128,13 @@ export function renderMap(
   const metric = METRICS[opts.metric ?? "altitude"];
   const fill = opts.sizing === "fill";
   const ghosts = opts.ghosts ?? [];
-  const spoofed = opts.spoofed ?? [];
+  const focus = opts.focus && track.length ? opts.focus : null;
+  // A detour off the line has to start and end on it: with days picked,
+  // only the ones between the stretch's first fix and its last.
+  const spoofed = (opts.spoofed ?? []).filter((p) => !focus ||
+    (p.utc > track[focus[0]]!.utc && p.utc < track[focus[1]]!.utc));
 
-  const geo = geometry(track, ghosts, opts.waypoints ?? []);
+  const geo = geometry(track, ghosts, opts.waypoints ?? [], focus);
   const { latlngs, line, ghostLatlngs, tailLatlngs, here, hereLatlng, lons: allLons } = geo;
   // Placed beside the track the way ghosts are, so a spoof past the
   // antimeridian lands next to the line rather than a world away.
@@ -146,7 +153,6 @@ export function renderMap(
   // it off towards somewhere the balloon has not been. Panning reaches it.
   const fc = opts.forecast && latlngs.length
     ? forecastLatlngs(opts.forecast, latlngs.at(-1)!.lng) : [];
-  const focus = opts.focus && track.length ? opts.focus : null;
   const inFocus = (i: number) => !focus || (i >= focus[0] && i <= focus[1]);
   const fitPts = focus
     ? latlngs.slice(focus[0], focus[1] + 1)
@@ -254,7 +260,10 @@ export function renderMap(
   // of where the balloon was to within 80 km, and the solid line is a claim
   // of 4. From the last fix out to the newest ghost, or ghost to ghost when
   // no fix has been decoded at all yet.
-  if (tailLatlngs.length) {
+  // Not when the days picked end before the newest fix: it would be a
+  // dashed line from nowhere on the map.
+  const reachesNow = !focus || focus[1] === track.length - 1;
+  if (tailLatlngs.length && reachesNow) {
     const tailLine = arc([...(latlngs.length ? [latlngs.at(-1)!] : []), ...tailLatlngs]);
     worlds.add(map, (at) =>
       L.polyline(tailLine.map(at), { color: "#0b1020", weight: 6, opacity: 0.4 }));
@@ -279,8 +288,9 @@ export function renderMap(
 
   if (fc.length) drawForecast(map, worlds, opts.forecast!, fc);
 
-  // The polylines above carry the full track; the per-point spots are drawn
-  // separately, and redrawn at each zoom -- see drawSpots.
+  // The polylines above carry the track (the days picked, with focus); the
+  // per-point spots are drawn separately, and redrawn at each zoom -- see
+  // drawSpots.
   const raws = track.filter((_, i) => inFocus(i)).map((p) => metric.raw(p));
   const lo = raws.length ? Math.min(...raws) : 0;
   const hi = raws.length ? Math.max(...raws) : 0;
@@ -308,6 +318,10 @@ export function renderMap(
    * the canvas has to redraw every one of them on every pan. Below that
    * ceiling -- which is every flight so far -- every fix is on the map. */
   const step = Math.max(1, Math.ceil(track.length / SPOT_CEILING));
+  // A ghost heard during the days picked, or after them when they run up
+  // to now (the tail). By time, since a ghost has no index in the track.
+  const ghostInFocus = (g: GhostPoint) => !focus ||
+    (g.utc >= track[focus[0]]!.utc && (reachesNow || g.utc <= track[focus[1]]!.utc));
   const drawSpots = () => {
     spots.clearLayers();
     // The two ends keep their full size at every zoom: they are the launch
@@ -331,6 +345,7 @@ export function renderMap(
       // of the track do.
       ghosts.forEach((g, i) => {
         const isHere = here.coarse && i === ghosts.length - 1;
+        if (!isHere && !ghostInFocus(g)) return;
         L.circleMarker(at(ghostLatlngs[i]!), {
           radius: isHere ? SPOT_RADIUS : Math.max(GHOST_MIN_RADIUS, radius - 1.5),
           color: GHOST_STROKE, weight: 1.2, opacity: 0.8,
@@ -479,13 +494,20 @@ interface Geometry {
   fitPts: L.LatLng[];
 }
 
-function geometry(track: TrackPoint[], ghosts: GhostPoint[], way: GhostPoint[]): Geometry {
+/** `focus` (the days being read, as in MapOptions) cuts the line down to
+ * that stretch; everything else here is still the whole flight's. */
+function geometry(
+  track: TrackPoint[], ghosts: GhostPoint[], way: GhostPoint[],
+  focus: [number, number] | null = null,
+): Geometry {
   const lons = unwrapLons(track);
   const latlngs = track.map((p, i) => L.latLng(p.lat, lons[i]!));
   const ghostLons = unwrapGhostLons(track, lons, ghosts);
   const wayLons = unwrapGhostLons(track, lons, way);
   const via = way.map((g, i) => ({ utc: g.utc, lat: g.lat, lon: wayLons[i]! }));
-  const line = flightLine(track, lons, via).map(([lng, lat]) => L.latLng(lat!, lng!));
+  const line = (focus
+    ? flightLineBetween(track, lons, via, focus[0], focus[1])
+    : flightLine(track, lons, via)).map(([lng, lat]) => L.latLng(lat!, lng!));
   const ghostLatlngs = ghosts.map((g, i) => L.latLng(g.lat, ghostLons[i]!));
   // Ghosts newer than the last fix: the balloon has been heard along them
   // since it last sent telemetry, so they are the end of the story, drawn
