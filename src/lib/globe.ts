@@ -554,7 +554,7 @@ function aimCamera(
     }
     return;
   }
-  const r = fitRegion(pos.fitLats, pos.fitLons);
+  const r = fitRegion(pos.fitLats, pos.fitLons, focused);
   // The same box a whole number of turns over, so it starts in the main
   // world the folded lines are drawn in.
   const turn = r.west - wrapLon(r.west);

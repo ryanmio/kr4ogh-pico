@@ -413,14 +413,28 @@ export interface Region {
 /** The opening view: the whole track, plus room around where the balloon is
  * now, or just a wide view around the balloon once the track is too wide
  * for that (MAX_FIT_DEG). Latitudes and (unwrapped) longitudes arrive in
- * track order, so the last entry of each is the balloon. */
-export function fitRegion(lats: number[], lons: number[]): Region {
+ * track order, so the last entry of each is the balloon.
+ *
+ * `picked` is for days a reader picked (lib/days.ts), a lap of the globe
+ * among them (lib/laps.ts): those are fitted whole however wide they are,
+ * because the reader asked to see that stretch and nothing else is drawn.
+ * Wider than one turn, it is the newest turn of it; the map shows a turn
+ * at most. */
+export function fitRegion(lats: number[], lons: number[], picked = false): Region {
   let west = Math.min(...lons);
   let east = Math.max(...lons);
   let south = Math.min(...lats);
   let north = Math.max(...lats);
   const lat = lats[lats.length - 1]!;
   const lon = lons[lons.length - 1]!;
+  if (picked && east - west > MAX_FIT_DEG) {
+    if (east - west > 360) {
+      if (lon - west > east - lon) west = east - 360;
+      else east = west + 360;
+    }
+    const padY = (north - south) * FIT_PAD;
+    return { west, east, south: south - padY, north: north + padY };
+  }
   if (east - west > MAX_FIT_DEG) {
     const midLat = Math.max(-80 + FOCUS_LAT_DEG / 2, Math.min(80 - FOCUS_LAT_DEG / 2, lat));
     return {

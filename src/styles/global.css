@@ -512,6 +512,10 @@ main.bare { padding: 0; flex: 1; display: flex; flex-direction: column; }
    everything after them. */
 .fv-ctl-slot .days-toggle { order: -3; }
 .days-toggle button { white-space: nowrap; }
+/* The step to the lap either side: an arrow, narrower than a word. */
+.days-toggle .lap-step { padding-inline: 0.45rem; font-size: 1.05em; line-height: 1.2; }
+.fv-ctl-slot .days-toggle .lap-step { padding-inline: 0.5rem; }
+.days-toggle .lap-step:disabled { opacity: 0.3; }
 /* A narrower desktop has no room in the row for a sixth control: the
    picked days drop to a row of their own, beside the zoom buttons. */
 @media (min-width: 900px) and (max-width: 1279px) {

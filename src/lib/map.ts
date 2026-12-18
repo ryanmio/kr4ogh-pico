@@ -76,8 +76,8 @@ export interface MapOptions {
 
 /** The view: the whole track, plus room around where the balloon is now.
  * The numbers live in basemap.ts so the globe opens on the same framing. */
-function fitBoundsFor(latlngs: L.LatLng[]): L.LatLngBounds {
-  const r = fitRegion(latlngs.map((p) => p.lat), latlngs.map((p) => p.lng));
+function fitBoundsFor(latlngs: L.LatLng[], picked = false): L.LatLngBounds {
+  const r = fitRegion(latlngs.map((p) => p.lat), latlngs.map((p) => p.lng), picked);
   return L.latLngBounds(L.latLng(r.south, r.west), L.latLng(r.north, r.east));
 }
 
@@ -163,7 +163,7 @@ export function renderMap(
   // a track that has passed the antimeridian is centred a world away in
   // its own coordinates, and opening there would mean the first drag
   // jumps a world (invisibly, but it also costs a copy of everything).
-  const fitted = fitPts.length > 0 ? homeCopy(fitBoundsFor(fitPts)) : null;
+  const fitted = fitPts.length > 0 ? homeCopy(fitBoundsFor(fitPts, !!focus)) : null;
   if (fitted && !fill) fitHeightToBounds(el, fitted);
   // Every longitude anything is drawn at, for the copies of the world.
   const everyLon = [

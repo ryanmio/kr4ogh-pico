@@ -178,7 +178,7 @@ const weatherProbe = async (label) => {
     // The view and forecast toggles share the weather toggle's styling
     // class; only the weather one is counted.
     buttons: document.querySelectorAll(
-      ".weather-toggle:not(.view-toggle):not(.forecast-toggle) button").length,
+      ".weather-toggle:not(.view-toggle):not(.forecast-toggle):not(.days-toggle) button").length,
     tiles: document.querySelectorAll(".weather-tiles .leaflet-tile-loaded").length,
   }));
   console.log(`${label}: on=${r.on} buttons=${r.buttons} weatherTiles=${r.tiles}`);
@@ -216,7 +216,7 @@ const viewProbe = async (label) => {
     canvas: !!document.querySelector(".maplibregl-canvas"),
     leaflet: !!document.querySelector(".leaflet-map-pane"),
     weatherButtons: document.querySelectorAll(
-      ".weather-toggle:not(.view-toggle):not(.forecast-toggle) button").length,
+      ".weather-toggle:not(.view-toggle):not(.forecast-toggle):not(.days-toggle) button").length,
     search: location.search,
   }));
   console.log(`${label}: on=${r.on} canvas=${r.canvas} leaflet=${r.leaflet} ` +

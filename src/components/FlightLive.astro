@@ -252,6 +252,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
     daysFromSearch, daysWithData, flightDays, spanIndexes, spanLabel, stepSpan,
     urlWithDays, type DaySpan,
   } from "../lib/days";
+  import { lapOfSpan, lapSpans } from "../lib/laps";
   import * as u from "../lib/units";
   import {
     convert, resolveUnits, saveUnits, unitLabels, urlWithUnits, type Units,
@@ -604,6 +605,15 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       return { of, at: days ? spanIndexes(of, days) : null };
     }
 
+    /** The laps of a flight that has been round the world LAPS_MIN times
+     * (lib/laps.ts), as days; and which of them the picked days are, from
+     * 1, or null when they are no lap or none are picked. */
+    function lapView() {
+      const { of, at } = dayView();
+      const laps = lapSpans(track, of);
+      return { laps, lap: at ? lapOfSpan(laps, days) : null };
+    }
+
     /** The fixes the charts draw: the picked days, or else the range. */
     function shownPts(): TrackPoint[] {
       const { at } = dayView();
@@ -626,30 +636,60 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
     }
 
     /** The map's own word on the picked days: what is in view, and the way
-     * back. There only while days are picked, because the panel that
-     * picked them may be closed and the map would otherwise be showing a
-     * slice of the flight with nothing to say so. */
+     * back. There while days are picked, because the panel that picked
+     * them may be closed and the map would otherwise be showing a slice of
+     * the flight with nothing to say so. And always on a flight round the
+     * world LAPS_MIN times (lib/laps.ts): it counts the laps, and a press
+     * shows the newest alone, with a step to the ones before. */
     function buildDaysToggle(): HTMLElement | null {
       const { of, at } = dayView();
-      if (!days || !at) return null;
+      const { laps, lap } = lapView();
+      const picked = days && at ? days : null;
+      // A flight round the world twice or more offers its laps here even
+      // with nothing picked: the newest lap is one press away.
+      if (!picked && !laps.length) return null;
       const div = document.createElement("div");
       div.className = "weather-toggle days-toggle";
       div.setAttribute("role", "group");
       div.setAttribute("aria-label", "Days shown");
-      const shown = document.createElement("button");
-      shown.type = "button";
-      shown.textContent = spanLabel(track, of, days);
-      shown.title = days.from === days.to
-        ? `Day ${days.from} of the flight: the map and the charts show it alone`
-        : `Days ${days.from} to ${days.to} of the flight: the map and the charts show them alone`;
-      shown.setAttribute("aria-pressed", "true");
-      const all = document.createElement("button");
-      all.type = "button";
-      all.textContent = "Whole flight";
-      all.title = "Back to the whole flight";
-      all.setAttribute("aria-pressed", "false");
-      all.addEventListener("click", () => selectDays(null, "map"));
-      div.append(shown, all);
+      const button = (text: string, title: string, pressed: boolean) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = text;
+        b.title = title;
+        b.setAttribute("aria-pressed", String(pressed));
+        return b;
+      };
+      const step = (dir: 1 | -1) => {
+        const n = lap! + dir;
+        const b = button(dir < 0 ? "\u2039" : "\u203a",
+          dir < 0 ? "The lap before" : "The lap after", false);
+        b.className = "lap-step";
+        b.setAttribute("aria-label", dir < 0 ? "Earlier lap" : "Later lap");
+        b.disabled = n < 1 || n > laps.length;
+        b.addEventListener("click", () => selectDays(laps[n - 1]!, "map lap step"));
+        return b;
+      };
+      if (picked && lap) {
+        const label = spanLabel(track, of, picked);
+        div.append(step(-1), button(`Lap ${lap} \u00b7 ${label}`,
+          `Lap ${lap} of the globe, ${label}: the map and the charts show it alone`, true),
+          step(1));
+      } else if (picked) {
+        div.append(button(spanLabel(track, of, picked), picked.from === picked.to
+          ? `Day ${picked.from} of the flight: the map and the charts show it alone`
+          : `Days ${picked.from} to ${picked.to} of the flight: the map and the charts show them alone`,
+          true));
+      } else {
+        const n = laps.length;
+        const b = button(`Lap ${n}`,
+          `Round the world ${n} times or more: show the newest lap alone`, false);
+        b.addEventListener("click", () => selectDays(laps[n - 1]!, "map lap"));
+        div.append(b);
+      }
+      const all = button("Whole flight", picked ? "Back to the whole flight" : "The whole flight", !picked);
+      if (picked) all.addEventListener("click", () => selectDays(null, "map"));
+      div.append(all);
       return div;
     }
 
@@ -1083,10 +1123,17 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       }
       dayStep.hidden = !picked;
       if (!picked) return;
-      dayStep.querySelector(".day-step-label")!.textContent = spanLabel(track, of, picked);
+      // A lap steps a lap at a time: laps are not all the same days long.
+      const { laps, lap } = lapView();
+      dayStep.querySelector(".day-step-label")!.textContent =
+        (lap ? `Lap ${lap} \u00b7 ` : "") + spanLabel(track, of, picked);
       const avail = daysWithData(of);
       for (const b of dayStep.querySelectorAll<HTMLButtonElement>("[data-day-step]")) {
-        b.disabled = !stepSpan(picked, b.dataset.dayStep === "1" ? 1 : -1, avail);
+        const dir = b.dataset.dayStep === "1" ? 1 : -1;
+        b.disabled = lap ? !laps[lap - 1 + dir] : !stepSpan(picked, dir, avail);
+        b.setAttribute("aria-label", lap
+          ? (dir < 0 ? "Earlier lap" : "Later lap")
+          : (dir < 0 ? "Earlier days" : "Later days"));
       }
     }
 
@@ -1704,8 +1751,10 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       b.addEventListener("click", () => {
         const { of, at } = dayView();
         if (!days || !at) return;
-        const next = stepSpan(days, b.dataset.dayStep === "1" ? 1 : -1, daysWithData(of));
-        if (next) selectDays(next, "step");
+        const dir = b.dataset.dayStep === "1" ? 1 : -1;
+        const { laps, lap } = lapView();
+        const next = lap ? laps[lap - 1 + dir] : stepSpan(days, dir, daysWithData(of));
+        if (next) selectDays(next, lap ? "lap step" : "step");
       });
     }
 
@@ -1788,9 +1837,17 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
           : "Can't reach wspr.live";
         return;
       }
+      // A lap picked stays that lap as it grows: the one under way gains
+      // a day, and the one before can give its last day to the next.
+      const lapShown = lapView().lap;
       track = result.track;
       ghosts = result.ghosts;
       spoofed = result.spoofed;
+      const lapNow = lapShown ? lapSpans(track, flightDays(track))[lapShown - 1] : undefined;
+      if (lapNow && (lapNow.from !== days!.from || lapNow.to !== days!.to)) {
+        days = lapNow;
+        pinInUrl(urlWithDays(location.href, days));
+      }
       // The forecast rides on the newest report, so it is brought up to
       // date now; but the map does not wait long for SondeHub, and a slow
       // answer redraws when it lands.
