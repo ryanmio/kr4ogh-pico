@@ -8,6 +8,10 @@ name = "pico-balloon-notify"
 main = "worker.ts"
 compatibility_date = "2026-09-01"
 
+# Settings changed in the Cloudflare dashboard survive a deploy instead of
+# being reset to what this file says; secrets always do.
+keep_vars = true
+
 # Also serves a status page at the Worker's own address: when it last ran,
 # what it last heard, what it last sent.
 workers_dev = true
@@ -18,10 +22,6 @@ workers_dev = true
 # longest interval that still notices every slot within a few minutes of
 # it. Faster than "*/2" is discourteous to wspr.live for no gain.
 crons = ["*/5 * * * *"]
-
-# Settings changed in the Cloudflare dashboard survive a deploy instead of
-# being reset to what this file says; secrets always do.
-keep_vars = true
 
 # One small key: the newest hearing already reported per flight. No id is
 # given on purpose: wrangler creates the namespace on the first deploy.
