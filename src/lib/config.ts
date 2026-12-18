@@ -284,7 +284,7 @@ export function parseConfig(text: string): { site: SiteConfig; flights: FlightMe
   const vercelRepo =
     env.VERCEL_GIT_PROVIDER === "github" && env.VERCEL_GIT_REPO_OWNER && env.VERCEL_GIT_REPO_SLUG
       ? `https://github.com/${env.VERCEL_GIT_REPO_OWNER}/${env.VERCEL_GIT_REPO_SLUG}` : null;
-  for (const key of ["url", "repo"]) {
+  for (const key of ["url", "repo", "forecast"]) {
     const v = optionalText(site, "[site]", key);
     if (v !== null && !/^https?:\/\//.test(v)) fail(`[site].${key}`, 'must start with "https://"');
   }
@@ -315,6 +315,7 @@ export function parseConfig(text: string): { site: SiteConfig; flights: FlightMe
       featured,
       url: optionalText(site, "[site]", "url") ?? env.SITE_URL ?? vercelUrl,
       repo: optionalText(site, "[site]", "repo") ?? vercelRepo ?? UPSTREAM_REPO,
+      forecast: optionalText(site, "[site]", "forecast"),
     },
     flights,
   };

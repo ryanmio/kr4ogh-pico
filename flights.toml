@@ -21,6 +21,11 @@ callsign = "KR4OGH"
 # Optional: the "Source & data" link. Vercel fills this in from the repo it
 # is deploying, so set it only to point somewhere else.
 # repo = ""
+# Optional: the predicted path on a live flight's map. It is made by the
+# notifier in notify/, so this is that Worker's address, as `wrangler
+# deploy` prints it. See README.md, "The predicted path". Left out, the map
+# has no predicted path and no button for one.
+forecast = "https://pico-balloon-notify.kr4ogh.workers.dev"
 
 # One [[flights]] entry per flight. Fields:
 #

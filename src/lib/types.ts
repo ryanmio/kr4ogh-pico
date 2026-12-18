@@ -140,6 +140,10 @@ export interface SiteConfig {
   url: string | null;
   /** The "Source & data" link. */
   repo: string;
+  /** The address of the operator's notifier (notify/), which keeps the
+   * predicted path for the map (lib/forecast.ts). Null for a site without
+   * one: no predicted path, and no button for it. */
+  forecast: string | null;
 }
 
 /** A pin on the map at one fix, with a label beside it: where a record was

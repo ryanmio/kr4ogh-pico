@@ -15,6 +15,7 @@
     "waypoint-check": "tsx dev/waypoint-check.ts",
     "laps-check": "tsx dev/laps-check.ts",
     "camera-check": "tsx dev/camera-check.ts",
+    "forecast-check": "tsx dev/forecast-check.ts",
     "gen:channels": "node dev/gen-channels.mjs",
     "gen:og": "node dev/gen-og.mjs",
     "live-check": "tsx dev/live-check.ts",

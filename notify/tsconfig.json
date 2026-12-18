@@ -3,12 +3,12 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2022"],
+    "lib": ["ES2023"],
     "types": ["@cloudflare/workers-types"],
     "resolveJsonModule": true,
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["worker.ts", "../src/lib/wspr/*.ts", "../src/lib/types.ts", "../src/lib/format.ts"]
+  "include": ["worker.ts", "forecast.ts", "browser.d.ts", "../src/lib/wspr/*.ts", "../src/lib/types.ts", "../src/lib/format.ts"]
 }

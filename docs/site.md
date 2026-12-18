@@ -37,6 +37,9 @@ Consequences worth knowing:
 
 - **Nothing of ours has to be awake.** No cron, no cache, no laptop. The site
   is current because the visitor's browser asks the source.
+  The one exception is the predicted path, which the operator's notifier
+  makes ("Where it goes next"); without it the site lacks that line and
+  nothing else.
 - **The committed track being stale is cosmetic, never wrong.** A visitor
   always ends up with the newest fixes; a stale export only means the browser
   fetches a slightly wider window to catch up.
@@ -257,30 +260,60 @@ three days out, with a dot each day. It is `src/lib/forecast.ts`, drawn by
 both renderers.
 
 The predictor is Tawhiri, the Cambridge University Spaceflight engine that
-SondeHub runs (`api.v2.sondehub.org/tawhiri`). Given a position, an
-altitude and a time it walks the GFS wind field forward at that altitude.
-That is the same wind an animated wind map shows, turned into the one thing
-a reader wants from it. The service is keyless and CORS-open, so it holds
-to the site's rule: the visitor's browser asks, nothing of ours is in the
-loop, and if SondeHub is down the line is simply absent.
+SondeHub runs. Given a position, an altitude and a time it walks the GFS
+wind field forward at that altitude. That is the same wind an animated wind
+map shows, turned into the one thing a reader wants from it.
 
-The prediction starts at the report itself when the predictor accepts it:
-the tracker is silent overnight, and running the wind forward from where it
-was last heard is the best guess of where it is now as well as where it is
-going. The predictor holds only the newest GFS run and starts no earlier
-than three hours before it, so a report more than eight to fourteen hours
-old is refused, which is shorter than a winter night. The prediction made
-while the report was still in reach is just as good, so every answer is
-kept in the visitor's browser (`localStorage`, one line per report, dropped
-once it runs out) and drawn when the predictor refuses or cannot be
-reached: the line and its expected-wake mark last the whole night in any
-browser that saw the flight since the balloon went quiet. A browser that
-did not has no line until the balloon is heard again: the button reads
-**Predicted path paused** and cannot be pressed, whether the line is
-switched on or off, and its title says why. The page asks SondeHub with the line off too, so the
-pause shows from the start rather than only when someone presses the button.
+This is the one place the site's rule, that the visitor's browser asks the
+source, does not hold. It did at first. In December 2026 SondeHub closed
+the predictor to the public: sites asking from every visitor's browser,
+again for every new report, cost them more than their donations cover.
+Access is by arrangement now. So the pages never ask the predictor. The
+operator's notifier does (`notify/forecast.ts`, in the Worker that taps the
+phone), from its five-minute tick and only when a flight's newest report
+has changed: one request per report, 144 a day at the very most, none while
+no flight is live, and none caused by anything a visitor does. It keeps the
+answer in KV and serves it at `/forecast/<flight_id>`; the page reads that,
+from the address in `forecast` under `[site]` in flights.toml. A site
+without that setting has no predicted path and no button for one, and a
+Worker without `PREDICTOR_URL` asks nothing. README.md, "The predicted
+path", is the setup.
+
+The notifier is polite when things go wrong. A report the predictor failed
+on is tried again half an hour apart, three times in all, while it is still
+the newest. Turned away with a 401 or 403, the notifier asks nothing at all
+for six hours. A failure never costs a notification.
+
+The prediction starts at the report itself: the tracker is silent
+overnight, and running the wind forward from where it was last heard is the
+best guess of where it is now as well as where it is going. The notifier
+asks within minutes of each report and keeps the line, so the line and its
+expected-wake mark last the whole night for every visitor. The predictor
+holds only the newest GFS run and starts no earlier than three hours before
+it, so a report more than eight to fourteen hours old is refused. That only
+happens when the notifier first learns of a report that late, switched on
+in the middle of a night, say. Then there is no line until the balloon is
+heard again: the button reads **Predicted path paused** and cannot be
+pressed, whether the line is switched on or off, and its title says why.
+
+The page draws a kept line only when it starts at a report on the page's
+own track: the newest, or one no more than half an hour before it. The
+notifier wakes every five minutes and the page every two, so for a few
+minutes after each report the page is ahead; it then draws the line from
+the report before, leaving off the part behind the balloon. A line from
+anything else is not drawn, which is also what keeps a fix the page set
+aside as spoofed from ever starting one. When there is a report to predict
+from and no line for it, the button reads **Predicted path unavailable**.
+The page asks with the line off too, so the button is right from the start
+rather than only when someone presses it.
 The site says "predicted path", not "forecast", so it is never confused with
 the weather layers.
+
+To start the line where the page would, the notifier runs the page's own
+rules: spoofed fixes set aside (`lib/spoof.ts`), then the altitude trend
+below (`lib/predictor.ts`). It keeps each flight's newest forty fixes in
+its state for that, and `npm run forecast-check` holds the two sides to the
+same origin over every committed flight.
 
 What the balloon is doing decides what is asked for, read off the altitude
 trend over the newest half hour of fixes:
@@ -298,8 +331,9 @@ trend over the newest half hour of fixes:
 - **Coming down** faster than a float ever drifts: the flight is ending,
   there is no float to predict, and there is no line.
 
-One answer is kept for half an hour per origin, so the two-minute rebuild
-never asks SondeHub twice for the same thing. A new fix is a new origin.
+The page holds an answer for its newest report for half an hour, and any
+other answer for a minute, so the two-minute rebuild asks the notifier at
+most once each time. The notifier's answer is cached a minute at the edge.
 The refresh waits two seconds for the answer and draws without it past
 that; a late answer redraws when it lands.
 

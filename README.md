@@ -143,6 +143,37 @@ any error. If `deploy` says the KV namespace needs an id, run
 `npx wrangler kv namespace create STATE` and paste the id it prints into
 `wrangler.toml`.
 
+### The predicted path
+
+Optional, and it needs the Worker above. A live flight's map can carry a
+dotted line ahead of the balloon: where the wind takes it over the next
+three days, from [SondeHub](https://sondehub.org/)'s Tawhiri predictor.
+
+SondeHub closed that predictor to the public in December 2026, because
+sites asking it from every visitor's browser cost more than their donations
+cover. [Their notice](https://github.com/projecthorus/sondehub-infra/wiki/3rd-party-predictor-access)
+says how to ask for access. So this site's pages never ask it. The Worker
+does, once for each new report from the balloon (at most 144 a day, and
+none while no flight is live), and keeps the answer for every visitor.
+
+1. Get a predictor you are allowed to use. Either write to SondeHub, as
+   their notice describes, say what your site is and that it asks once per
+   report, and wait for a yes; or run
+   [your own Tawhiri](https://github.com/projecthorus/tawhiri-docker-compose).
+   Do not point this at SondeHub without their agreement: it will be turned
+   away, and the Worker then stops asking for six hours at a time.
+2. In `notify/wrangler.toml`, set `PREDICTOR_URL` to that predictor, and
+   `npx wrangler deploy` from `notify/`.
+3. In `flights.toml`, under `[site]`, set `forecast` to the Worker's
+   address, the one `deploy` prints, and commit.
+
+The map then has a **Predicted path** button on a live flight. With
+`forecast` unset there is no button; with it set and no line to draw, the
+button says the path is unavailable. The Worker's status page shows, per
+flight, the report it last asked about and any error. Each request names
+your site's address in its `User-Agent`, so the predictor's operator can
+tell who is asking.
+
 If you get stuck, open an issue here with your callsign and channel.
 
 ## How it works
@@ -172,7 +203,8 @@ format the decoder implements.
 - `.github/workflows/ingest.yml` — the daily refresh, and the seeding run
   when `flights.toml` changes.
 - `notify/` — the optional Cloudflare Worker that taps your phone when a
-  flight is heard ("Alerts on your phone" above).
+  flight is heard ("Alerts on your phone" above), and makes the map's
+  predicted path ("The predicted path").
 - `dev/` — checks and generators; `docs/` — the design notes.
 
 ## Development

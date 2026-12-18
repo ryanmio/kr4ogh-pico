@@ -1,8 +1,9 @@
 /** A tap on your phone when the balloon is heard: a Cloudflare Worker.
  *
- * The site has no server, and this keeps it that way: nothing here is in
- * the serving path, and an instance without it is complete. It is an
- * optional extra for the operator. Every five minutes Cloudflare wakes it;
+ * The site has no server, and this keeps it that way: the pages, the track
+ * and the telemetry need nothing here, and an instance without it is
+ * complete but for the predicted path (below). It is an optional extra for
+ * the operator. Every five minutes Cloudflare wakes it;
  * it asks wspr.live for each live flight's newest spots, decodes them with
  * the site's own decoder (src/lib/wspr/), and sends a push notification
  * when a flight is heard: every hearing, or, with QUIET_HOURS set, only
@@ -31,13 +32,27 @@
  *                  the limit yours alone
  *   NTFY_SERVER    optional, a self-hosted ntfy in place of https://ntfy.sh
  *
+ *
+ * It also keeps the site's predicted path, when PREDICTOR_URL is set
+ * (forecast.ts): one request to the predictor per new report, the answer
+ * served to the site's pages at /forecast/<flight_id>. That is the one
+ * thing on the site that does depend on this Worker.
+ *   PREDICTOR_URL  optional, a Tawhiri to ask for the predicted path:
+ *                  SondeHub's, once they have agreed to it, or your own.
+ *                  Unset, no prediction is ever requested
+ *
  * State is one KV key: per flight, the newest hearing already accounted
  * for, so a spot is never reported twice, plus what was last sent, for the
- * status page at the Worker's address.
+ * status page at the Worker's address. With the predictor on, also the
+ * flight's newest few fixes, and one more key per flight for its line.
  */
 import { parseUtc } from "../src/lib/format";
-import type { FlightMeta } from "../src/lib/types";
+import type { FlightMeta, TrackPoint } from "../src/lib/types";
 import { fetchWindow } from "../src/lib/wspr/track";
+import {
+  advanceForecast, forecastKey, nextTail, predictorUrl, serveForecast,
+  type ForecastState,
+} from "./forecast";
 
 export interface Env {
   STATE: KVNamespace;
@@ -47,6 +62,7 @@ export interface Env {
   NTFY_TOKEN?: string;
   NTFY_SERVER?: string;
   NTFY_PRIORITY?: string;
+  PREDICTOR_URL?: string;
 }
 
 /** A slot the tracker was heard in: a full fix, or a ghost (the Regular
@@ -64,12 +80,18 @@ interface FlightState {
   last_heard: string | null;
   last_notified: string | null;
   last_message: string | null;
+  /** The predicted path's bookkeeping (forecast.ts); absent with the
+   * predictor off, and until the first tick with it on. */
+  forecast?: ForecastState;
 }
 
 interface State {
   flights: Record<string, FlightState>;
   last_run: string | null;
   last_error: string | null;
+  /** Set when the predictor turned the Worker away: nothing is asked of
+   * it before this time. */
+  predictor_paused_until?: string | null;
 }
 
 interface Message {
@@ -123,19 +145,29 @@ function watched(flights: FlightMeta[], now: Date): FlightMeta[] {
 }
 
 /** Every hearing newer than `since`, oldest first. Full fixes and ghosts
- * alike: "heard" is the Regular message, whatever else got through. */
+ * alike: "heard" is the Regular message, whatever else got through. And
+ * every full fix the window decoded, new or not, for the predicted path.
+ *
+ * `known` is the fixes already held from before the window, which the
+ * decoder's inferred tier measures against. `wide` looks the whole
+ * lookback back whatever `since` says: the first tick with the predictor
+ * on, when there are no held fixes yet to tell a trend from. */
 async function hearingsSince(
   flight: FlightMeta, since: string | null, now: Date,
-): Promise<Hearing[]> {
+  known: TrackPoint[] = [], wide = false,
+): Promise<{ hearings: Hearing[]; fixes: TrackPoint[] }> {
   const floor = now.getTime() - LOOKBACK_MS;
-  let fromMs = since ? Math.max(parseUtc(since).getTime() - OVERLAP_MS, floor) : floor;
+  let fromMs = since && !wide
+    ? Math.max(parseUtc(since).getTime() - OVERLAP_MS, floor) : floor;
   // A minute into the future costs nothing and forgives clock skew.
   let toMs = now.getTime() + 60_000;
   if (flight.launch_utc) fromMs = Math.max(fromMs, parseUtc(flight.launch_utc).getTime());
   if (flight.end_utc) toMs = Math.min(toMs, parseUtc(flight.end_utc).getTime());
-  if (toMs <= fromMs) return [];
+  if (toMs <= fromMs) return { hearings: [], fixes: [] };
 
-  const { track, ghosts } = await fetchWindow(flight, new Date(fromMs), new Date(toMs));
+  const { track, ghosts } = await fetchWindow(
+    flight, new Date(fromMs), new Date(toMs), undefined,
+    known.filter((p) => p.spoof_note == null));
   const all: Hearing[] = [
     ...track.map((p) => ({
       utc: p.utc, grid: p.grid6, altitude_m: p.altitude_m, rx_station_count: p.rx_station_count,
@@ -144,9 +176,10 @@ async function hearingsSince(
       utc: g.utc, grid: g.grid4, altitude_m: null, rx_station_count: g.rx_station_count,
     })),
   ];
-  return all
+  const hearings = all
     .filter((h) => since === null || h.utc > since)
     .sort((a, b) => a.utc.localeCompare(b.utc));
+  return { hearings, fixes: track };
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -307,13 +340,18 @@ export async function run(env: Env, now: Date = new Date()): Promise<State> {
     // A flight that has left the list is forgotten, so that if it ever
     // comes back it starts with a "Watching" message like a new one.
     for (const id of Object.keys(state.flights)) {
-      if (!flights.some((f) => f.flight_id === id)) delete state.flights[id];
+      if (flights.some((f) => f.flight_id === id)) continue;
+      if (state.flights[id].forecast) await env.STATE.delete(forecastKey(id));
+      delete state.flights[id];
     }
+    const predicting = predictorUrl(env) !== null;
 
     for (const flight of flights) {
       const prev = state.flights[flight.flight_id] ?? null;
       const since = prev?.last_heard ?? null;
-      const hearings = await hearingsSince(flight, since, now);
+      const held = predicting ? prev?.forecast ?? null : null;
+      const { hearings, fixes } = await hearingsSince(
+        flight, since, now, held?.tail ?? [], predicting && held === null);
       const newest = hearings[hearings.length - 1] ?? null;
 
       let msg: Message | null = null;
@@ -330,6 +368,21 @@ export async function run(env: Env, now: Date = new Date()): Promise<State> {
         last_notified: msg ? wsprTime(now) : prev?.last_notified ?? null,
         last_message: msg ? `${msg.title}: ${msg.body}` : prev?.last_message ?? null,
       };
+
+      // After the notification and its bookkeeping, and never in their
+      // way: whatever goes wrong with the predicted path is noted and the
+      // tick carries on.
+      if (predicting) {
+        const fs: ForecastState = held ?? { tail: [], asked: null, error: null };
+        state.flights[flight.flight_id].forecast = fs;
+        try {
+          fs.tail = nextTail(flight, fs.tail, fixes);
+          state.predictor_paused_until = await advanceForecast(
+            env, flight, fs, state.predictor_paused_until ?? null, now);
+        } catch (err) {
+          fs.error = `${wsprTime(now)}: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      }
     }
     state.last_error = null;
   } catch (err) {
@@ -349,14 +402,31 @@ export default {
 
   /** The status page: settings that are safe to show, and the state. */
   async fetch(request, env) {
-    if (new URL(request.url).pathname !== "/") return new Response("not found", { status: 404 });
-    const state = await readState(env);
+    const path = new URL(request.url).pathname;
+    const forecast = /^\/forecast\/([A-Za-z0-9_-]+)$/.exec(path);
+    if (forecast) return serveForecast(env, forecast[1]);
+    if (path !== "/") return new Response("not found", { status: 404 });
+    const saved = await readState(env);
+    // The held fixes are working state, and long; the rest is the story.
+    const state = {
+      ...saved,
+      flights: Object.fromEntries(Object.entries(saved.flights).map(([id, f]) => [id, {
+        ...f,
+        ...(f.forecast ? {
+          forecast: {
+            asked: f.forecast.asked, error: f.forecast.error,
+            newest_fix: f.forecast.tail.at(-1)?.utc ?? null,
+          },
+        } : {}),
+      }])),
+    };
     return Response.json({
       site: env.SITE_URL,
       quiet_hours: (() => {
         try { return quietHours(env); } catch (err) { return String(err); }
       })(),
       sends_to: { ntfy: Boolean(env.NTFY_TOPIC) },
+      predicted_path: predictorUrl(env) !== null,
       ...state,
     });
   },

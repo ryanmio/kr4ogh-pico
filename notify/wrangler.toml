@@ -45,3 +45,11 @@ SITE_URL = "https://kr4ogh-pico.vercel.app"
 # notification, 2 makes no sound and waits in the drawer, 1 files it under
 # "other notifications". Same choice of here or a secret.
 # NTFY_PRIORITY = "3"
+# Optional: the predicted path on the site's map. Set this to a Tawhiri
+# predictor and the Worker asks it once per new report and keeps the answer
+# for the site's pages, which read it from this Worker (`forecast` under
+# [site] in flights.toml). Unset, no prediction is ever requested.
+# SondeHub's predictor is open by arrangement only: write to them first
+# (README.md, "The predicted path"), and set this once they have agreed.
+# Or run your own: https://github.com/projecthorus/tawhiri-docker-compose
+# PREDICTOR_URL = "https://api.v2.sondehub.org/tawhiri"

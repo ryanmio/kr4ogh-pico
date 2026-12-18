@@ -324,6 +324,9 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
     // line is on or off, so the button is paused from the moment the page
     // knows, not only once someone presses it.
     let forecastQuiet = false;
+    // There is a report to predict from and no line for it: the notifier
+    // has none yet, or cannot be reached. The button says so.
+    let forecastDown = false;
     // Where the forecast line says the balloon wakes, when it is asleep
     // (lib/wake.ts), as last drawn: a change redraws the map.
     let drawnWake = "";
@@ -706,11 +709,16 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       const b = document.createElement("button");
       b.type = "button";
       const fix = track.at(-1);
-      const paused = forecastQuiet && fix;
-      b.textContent = paused ? "Predicted path paused" : "Predicted path";
-      b.title = paused
+      const down = forecastDown && !forecastQuiet;
+      const paused = (forecastQuiet && fix) || down;
+      b.textContent = down ? "Predicted path unavailable"
+        : paused ? "Predicted path paused" : "Predicted path";
+      b.title = down
+        ? "No predicted path for the newest report right now. It comes " +
+          "back by itself when the predictor has answered for it."
+        : paused
         ? `The predicted path returns with the balloon's next full report. ` +
-          `The last one, at ${fmtUtc(fix.utc)}, is older than the wind data ` +
+          `The last one, at ${fmtUtc(fix!.utc)}, is older than the wind data ` +
           "the predictor holds, and a path started from it now would " +
           "leave out every hour of drift since."
         : `Where the wind takes it next: a ${HORIZON_HOURS / 24}-day float ` +
@@ -750,13 +758,16 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
     async function syncForecast(): Promise<boolean> {
       const token = ++forecastGeneration;
       const origin = !ended() ? forecastOrigin(track, meta.float_m ?? null) : null;
-      const next = origin ? await fetchForecast(origin) : null;
+      const next = origin && site.forecast
+        ? await fetchForecast(site.forecast, meta.flight_id, track, origin) : null;
       if (token !== forecastGeneration) return false;
       const quiet = next === QUIET;
+      const down = origin !== null && next === null;
       const drawn = quiet || forecastMode !== "on" ? null : next;
-      const changed = drawn !== forecast || quiet !== forecastQuiet;
+      const changed = drawn !== forecast || quiet !== forecastQuiet || down !== forecastDown;
       forecast = drawn;
       forecastQuiet = quiet;
+      forecastDown = down;
       return changed;
     }
 
@@ -833,7 +844,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
           globe.onInteract(onInteract);
           if (wide) ctlSlot.appendChild(viewToggle);
           else globe.addCorner(viewToggle);
-          if (!ended()) {
+          if (!ended() && site.forecast) {
             const t = buildForecastToggle();
             if (wide) ctlSlot.appendChild(t);
             else globe.addCorner(t);
@@ -869,7 +880,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       });
       if (wide) ctlSlot.appendChild(viewToggle);
       else addCornerControl(held, viewToggle, "bottomleft");
-      if (!ended()) {
+      if (!ended() && site.forecast) {
         const t = buildForecastToggle();
         if (wide) ctlSlot.appendChild(t);
         else addCornerControl(held, t, "bottomleft");
@@ -1849,7 +1860,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
         pinInUrl(urlWithDays(location.href, days));
       }
       // The forecast rides on the newest report, so it is brought up to
-      // date now; but the map does not wait long for SondeHub, and a slow
+      // date now; but the map does not wait long for the notifier, and a slow
       // answer redraws when it lands.
       const fc = syncForecast();
       const fcChanged = await Promise.race([
