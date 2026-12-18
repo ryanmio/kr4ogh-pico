@@ -153,12 +153,14 @@ SondeHub closed that predictor to the public in December 2026, because
 sites asking it from every visitor's browser cost more than their donations
 cover. [Their notice](https://github.com/projecthorus/sondehub-infra/wiki/3rd-party-predictor-access)
 says how to ask for access. So this site's pages never ask it. The Worker
-does, once for each new report from the balloon (at most 144 a day, and
-none while no flight is live), and keeps the answer for every visitor.
+does, once for each new report from the balloon and once every six hours
+while the balloon is silent, to pick up the new wind forecast (about 150 a
+day at the very most, and none while no flight is live), and keeps the
+answer for every visitor.
 
 1. Get a predictor you are allowed to use. Either write to SondeHub, as
-   their notice describes, say what your site is and that it asks once per
-   report, and wait for a yes; or run
+   their notice describes, say what your site is and how often it asks,
+   and wait for a yes; or run
    [your own Tawhiri](https://github.com/projecthorus/tawhiri-docker-compose).
    Do not point this at SondeHub without their agreement: it will be turned
    away, and the Worker then stops asking for six hours at a time.

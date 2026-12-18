@@ -272,7 +272,10 @@ Access is by arrangement now. So the pages never ask the predictor. The
 operator's notifier does (`notify/forecast.ts`, in the Worker that taps the
 phone), from its five-minute tick and only when a flight's newest report
 has changed: one request per report, 144 a day at the very most, none while
-no flight is live, and none caused by anything a visitor does. It keeps the
+no flight is live, and none caused by anything a visitor does. While the
+balloon is silent it makes the line from the last report again every six
+hours, which is how often a new GFS run comes out: one or two more requests
+in a night, until the report is too old for the predictor to start at. It keeps the
 answer in KV and serves it at `/forecast/<flight_id>`; the page reads that,
 from the address in `forecast` under `[site]` in flights.toml. A site
 without that setting has no predicted path and no button for one, and a

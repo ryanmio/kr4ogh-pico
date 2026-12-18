@@ -13,6 +13,10 @@
  * - One request per report. A report the predictor failed on (an error, no
  *   answer) is tried again after half an hour while it is still the newest,
  *   three times in all.
+ * - While the balloon is silent, the line from its last report is made
+ *   again every six hours, which is how often a new GFS run comes out: one
+ *   or two more requests in a night. It stops once the report is too old
+ *   for the predictor to start at; the line already kept stays.
  * - Turned away (401 or 403), it asks nothing for six hours: that is the
  *   predictor's operator saying no, not an outage to retry through.
  * - A failure here never costs a notification: it is noted on the status
@@ -37,8 +41,14 @@ import { mergeTrack } from "../src/lib/wspr/track";
 export interface ForecastState {
   /** The newest fixes as decoded, believed or not, oldest first. */
   tail: TrackPoint[];
-  /** The report last sent to the predictor, how many times, and when. */
-  asked: { key: string; tries: number; at: string; done: boolean } | null;
+  /** The report last sent to the predictor, how many times, and when.
+   * `done` once it needs no retry; `line` once a line was kept for it,
+   * with when that line was last made or tried again; `settled` once it
+   * is too old for the predictor to make again. */
+  asked: {
+    key: string; tries: number; at: string; done: boolean;
+    line?: string; settled?: boolean;
+  } | null;
   /** Why the newest report has no line, for the status page. */
   error: string | null;
 }
@@ -60,6 +70,9 @@ const TAIL_BELIEVED = 2;
 const MAX_TRIES = 3;
 const RETRY_MS = 30 * 60 * 1000;
 const REFUSED_PAUSE_MS = 6 * 60 * 60 * 1000;
+/** How often a silent balloon's line is made again. GFS runs every six
+ * hours, and the predictor holds only the newest run. */
+const REFRESH_MS = 6 * 60 * 60 * 1000;
 const TIMEOUT_MS = 20_000;
 
 export const forecastKey = (flightId: string) => `forecast:${flightId}`;
@@ -99,7 +112,7 @@ export function originOf(flight: FlightMeta, tail: TrackPoint[]): ForecastOrigin
 
 /** Bring one flight's kept line up to date with its newest report. Makes
  * at most one request to the predictor, and none when the report has been
- * asked about already. Returns when the predictor may next be asked at
+ * asked about already and its line is less than six hours old. Returns when the predictor may next be asked at
  * all: `pausedUntil` unchanged, or six hours on if it turned us away. */
 export async function advanceForecast(
   env: PredictorEnv, flight: FlightMeta, fs: ForecastState, pausedUntil: string | null,
@@ -115,22 +128,49 @@ export async function advanceForecast(
   if (!origin) return null;
   const key = originKey(origin);
   const again = fs.asked?.key === key;
+  const kvKey = forecastKey(flight.flight_id);
+  const start = new Date(Math.min(parseUtc(origin.utc).getTime(), now.getTime()));
+  const stop = new Date(now.getTime() + HORIZON_HOURS * 3_600_000);
+  const ask = () => predict(endpoint, origin, start, stop, {
+    // Says who is asking, so the predictor's operator can tell one site
+    // from another, and reach its owner through the site.
+    headers: { "user-agent": `pico-balloon-site forecast (+${env.SITE_URL})` },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+
+  // The same report, with its line kept: made again on a newer wind run,
+  // one try every six hours and no retries. Whatever goes wrong, the kept
+  // line stays as it is.
+  if (again && fs.asked!.line) {
+    const a = fs.asked!;
+    if (a.settled || now.getTime() - parseUtc(a.line!).getTime() < REFRESH_MS) return null;
+    a.line = stamp(now);
+    try {
+      const points = await ask();
+      if (!points.length) return null;
+      const served: ServedForecast = {
+        forecast: { from: origin, startUtc: naiveUtc(start.toISOString()), points },
+        too_old: null,
+      };
+      await env.STATE.put(kvKey, JSON.stringify(served));
+      return null;
+    } catch (err) {
+      if (err instanceof TooOldError) a.settled = true;
+      if (err instanceof RefusedError) {
+        return stamp(new Date(now.getTime() + REFUSED_PAUSE_MS));
+      }
+      return null;
+    }
+  }
+
   if (again && (fs.asked!.done || fs.asked!.tries >= MAX_TRIES
     || now.getTime() - parseUtc(fs.asked!.at).getTime() < RETRY_MS)) {
     return null;
   }
   fs.asked = { key, tries: again ? fs.asked!.tries + 1 : 1, at: stamp(now), done: false };
 
-  const kvKey = forecastKey(flight.flight_id);
-  const start = new Date(Math.min(parseUtc(origin.utc).getTime(), now.getTime()));
-  const stop = new Date(now.getTime() + HORIZON_HOURS * 3_600_000);
   try {
-    const points = await predict(endpoint, origin, start, stop, {
-      // Says who is asking, so the predictor's operator can tell one site
-      // from another, and reach its owner through the site.
-      headers: { "user-agent": `pico-balloon-site forecast (+${env.SITE_URL})` },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+    const points = await ask();
     if (!points.length) throw new Error("the predictor answered with no trajectory");
     const served: ServedForecast = {
       forecast: { from: origin, startUtc: naiveUtc(start.toISOString()), points },
@@ -138,6 +178,7 @@ export async function advanceForecast(
     };
     await env.STATE.put(kvKey, JSON.stringify(served));
     fs.asked.done = true;
+    fs.asked.line = stamp(now);
     fs.error = null;
     return null;
   } catch (err) {

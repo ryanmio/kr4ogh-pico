@@ -2,8 +2,9 @@
  * predictor: the notifier's side, which asks (notify/forecast.ts), and the
  * page's side, which decides what it may draw (lib/forecast.ts).
  *
- * 1. The notifier asks once per report: not again on the next tick, again
- *    for a failed report only after half an hour and three times at most,
+ * 1. The notifier asks once per report: not again on the next tick but
+ *    once every six hours while the balloon is silent, again for a failed
+ *    report only after half an hour and three times at most,
  *    not at all for six hours once turned away, and never with the
  *    predictor unset.
  * 2. Its origin is the page's: fed a committed flight a tick at a time, it
@@ -111,8 +112,26 @@ console.log("1. The notifier asks once per report\n");
   "asked for a float at the report's time, place and altitude, three days out");
   await tick("2026-12-18 11:21:00");
   await tick("2026-12-18 11:26:00", [f2]);
-  await tick("2026-12-18 23:26:00");
-  check(asked.length === 1, "the same report, twelve hours of ticks: no more requests");
+  await tick("2026-12-18 17:11:00");
+  check(asked.length === 1, "the same report, six hours of ticks: no more requests");
+  await tick("2026-12-18 17:16:00");
+  await tick("2026-12-18 17:21:00");
+  check(asked.length === 2 && served()!.forecast!.points.at(-1)!.utc > "2026-12-21 17:00:00"
+    && asked[1].searchParams.get("launch_datetime") === "2026-12-18T11:14:00Z",
+  "silent six hours: the line made again once, from the same report, three days on from now");
+  mode = "error";
+  await tick("2026-12-18 23:16:00");
+  await tick("2026-12-18 23:21:00");
+  check(asked.length === 3 && served()!.forecast!.points.at(-1)!.utc < "2026-12-21 18:00:00",
+    "a refresh that fails: one request, not retried, the kept line untouched");
+  mode = "too-old";
+  await tick("2026-12-19 05:16:00");
+  mode = "ok";
+  await tick("2026-12-19 11:16:00");
+  await tick("2026-12-20 11:16:00");
+  check(asked.length === 4 && served()?.too_old === null && served()?.forecast?.from.utc === f2.utc,
+    "the report now too old to start at: no more refreshes, the kept line stays, not paused");
+  asked.length = 1;
 
   mode = "error";
   await tick("2026-12-18 11:26:00", [f3]);
