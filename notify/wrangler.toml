@@ -52,4 +52,4 @@ SITE_URL = "https://kr4ogh-pico.vercel.app"
 # SondeHub's predictor is open by arrangement only: write to them first
 # (README.md, "The predicted path"), and set this once they have agreed.
 # Or run your own: https://github.com/projecthorus/tawhiri-docker-compose
-# PREDICTOR_URL = "https://api.v2.sondehub.org/tawhiri"
+PREDICTOR_URL = "https://api.v2.sondehub.org/tawhiri"
