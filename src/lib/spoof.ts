@@ -357,22 +357,22 @@ export function withHandSpoofed(
   return [...raw, ...extra].sort((a, b) => a.utc.localeCompare(b.utc));
 }
 
-/** What the page's header says about spoofing, after the newest position,
- * or "" for nothing.
+/** What the line under the cards says about spoofing, after the newest
+ * position, or "" for nothing.
  *
- * A detected spoof still going on reads "GPS spoofed since HH:MM", and
- * stops being said the moment a fix to believe comes back. A hand-entered
- * one is named as probable and pinned to when it happened, "probable GPS
- * spoofing around 2026-11-14 11:36 UTC", during and after alike: the
- * evidence for it is circumstantial, and "since" would claim it is still
- * going on, which nobody knows. */
+ * Only a detected spoof still going on is named, "GPS spoofed since
+ * HH:MM": it is why the position shown is older than the last report
+ * heard, and it stops being said the moment a fix to believe comes back.
+ * A hand-entered spoofed fix says nothing here, during or after. Its
+ * evidence is circumstantial, so "since" would claim more than is known,
+ * and a line that stayed for the rest of the flight would be about an
+ * event weeks old. The Signal panel counts it, and `?spoofing=show`
+ * draws it. */
 export function spoofHeadline(
   track: TrackPoint[], ghosts: GhostPoint[], spoofed: TrackPoint[],
 ): string {
   const since = spoofedSince(track, ghosts, spoofed);
-  if (since && since.spoof_note == null) return `GPS spoofed since ${since.utc.slice(11, 16)}`;
-  const probable = spoofed.findLast((p) => p.spoof_note != null);
-  return probable ? `probable GPS spoofing around ${probable.utc.slice(0, 16)} UTC` : "";
+  return since && since.spoof_note == null ? `GPS spoofed since ${since.utc.slice(11, 16)}` : "";
 }
 
 /** One spoof, as the map draws it with `?spoofing=show`: the spoofed fixes

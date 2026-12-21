@@ -142,14 +142,13 @@ check("a decoded fix in the same slot wins over the hand-entered one",
     .filter((p) => p.utc === hand.utc).every((p) => p.spoof_note == null));
 
 const handOngoing = spoofHeadline(withHand.track, [], withHand.spoofed);
-check("while nothing newer is believed, the header calls it probable and pins it to its time",
-  handOngoing === "probable GPS spoofing around 2026-11-14 11:36 UTC", handOngoing);
+check("a hand-entered fix puts nothing in the line under the cards while it is the newest report",
+  handOngoing === "", handOngoing);
 const back = believe(withHandSpoofed(
   [...pt02, fix("2026-11-14 14:04:00", "KN63ba", 43.0, 32.0, 12100, 60)], meta), []);
 const handAfter = spoofHeadline(back.track, [], back.spoofed);
-check("once true fixes return, the header still says around, never since",
-  handAfter === "probable GPS spoofing around 2026-11-14 11:36 UTC" && spoofedSince(back.track, [], back.spoofed) === null,
-  handAfter);
+check("nor once true fixes return",
+  handAfter === "" && spoofedSince(back.track, [], back.spoofed) === null, handAfter);
 const detected = believe(iran, ghosts);
 check("a detected spoof still going on keeps its \"since\"",
   /^GPS spoofed since \d\d:\d\d$/.test(spoofHeadline(detected.track, [], [...detected.spoofed,
