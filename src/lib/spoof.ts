@@ -30,14 +30,22 @@
  *    happens to be plausible.
  *
  *  - The height is unreachable. Measured from the last fix that passed,
- *    the balloon would have had to sink or climb faster than one does. A
- *    spoofer's position is on the ground, so this is the test a stock
- *    tracker, with no pressure sensor, mostly relies on: the spoofer may be
- *    near enough to reach, above all after a few reports went unheard, but
- *    its ground is twelve kilometres down. PT-02 over southern Iran on
- *    2026-12-21 was put at 0 m, 313 km away, forty minutes after a fix at
- *    12,380 m: 254 knots, inside what the wind can do, and 5 m/s down,
- *    outside what the balloon can.
+ *    the balloon would have had to climb faster than one does, or to have
+ *    dropped to the ground in one step. A spoofer's position is on the
+ *    ground, so this is the test a stock tracker, with no pressure sensor,
+ *    mostly relies on: the spoofer may be near enough to reach, above all
+ *    after a few reports went unheard, but its ground is twelve kilometres
+ *    down. PT-02 over southern Iran on 2026-12-21 was put at 0 m, 313 km
+ *    away, forty minutes after a fix at 12,380 m: 254 knots, inside what
+ *    the wind can do, and 5 m/s down.
+ *
+ *    A balloon can fall that fast, with a split seam, and a tracker with
+ *    sun on it reports all the way down. What tells the two apart is where
+ *    the fixes are. A fall passes through the heights in between; a
+ *    spoofer is at ground level from its first fix and stays at one height.
+ *    So a fast drop is believed when it ends above any ground, when the
+ *    balloon was already falling, or when the fix after it is lower still,
+ *    and only a single step from float to ground level is condemned.
  *
  * Both reaches grow with the time since the last fix that passed, which is
  * right for the balloon and wrong for a spoofer that keeps at it: an hour
@@ -51,11 +59,14 @@
  *
  *  - Down and back up. After a long enough silence a spoofer's ground
  *    passes every test, as a balloon that came down in the night would,
- *    and it is believed. The next fix back at float settles it: a balloon
- *    that fell five kilometres did not get them back, so the fixes in the
- *    dip are condemned after all, and the track joins up across them.
+ *    and it is believed. The next fix back at float settles it, when the
+ *    fixes in between look like a spoofer's: all at ground level, all at
+ *    one height, and neither the way down nor the way back up heard. They
+ *    are condemned after all, and the track joins up across them. A
+ *    balloon does come down and go back up, iced in the evening and dry by
+ *    morning, but at heights of its own and not in a single step.
  *
-  * Like lib/speed.ts this is a derived pass over the whole track, re-run
+ * Like lib/speed.ts this is a derived pass over the whole track, re-run
  * whenever the track changes, and never applied to what is stored: the
  * committed track and /live/<id>/track.json keep every fix the tracker
  * sent.
@@ -73,9 +84,10 @@ export const MAX_ALTITUDE_GAP_M = 3000;
  * cores run near 200 knots. */
 const MAX_GROUND_SPEED_KT = 300;
 
-/** Faster than a balloon sinks or climbs, metres per second. More than
- * twice the fastest any flight here has done either: 1.8 m/s, climbing out
- * at launch and coming down in weather. Ten minutes at this is 2,400 m. */
+/** Faster than a balloon climbs, or sinks with its envelope whole, metres
+ * per second. More than twice the fastest any flight here has done either:
+ * 1.8 m/s, climbing out at launch and coming down in weather. Ten minutes
+ * at this is 2,400 m. */
 export const MAX_VERTICAL_MPS = 4;
 
 /** A balloon this far below where it was has come down, not wandered: a
@@ -83,9 +95,19 @@ export const MAX_VERTICAL_MPS = 4;
  * kilometres under one. */
 const FALL_M = 5000;
 
+/** Below this a fix may be on the ground. Every spoofed fix seen here was
+ * under 1,000 m, but spoofers sit on high ground too, and the Tibetan
+ * plateau is about this high. */
+export const GROUND_M = 5000;
+
 /** Fixes this close in height are at the same height, for telling a
  * spoofer's ground from wherever else a balloon might be. */
 const SAME_HEIGHT_M = 1500;
+
+/** A spoofer's ground does not move: both fixes of PT01's spoof were at
+ * 200 m exactly. A balloon low in the air wanders by more than this from
+ * one hour to the next. */
+const HELD_M = 200;
 
 /** Room for where a position can sit inside its grid square, at both ends
  * of the leg: a grid6 subsquare is under 10 km across, a grid4 square
@@ -136,10 +158,24 @@ export function tooSteep(
   return Math.abs(p.altitude_m - from.altitude_m) > MAX_VERTICAL_MPS * seconds;
 }
 
-/** True when the balloon could not have got from `from` to `p`, across
- * the ground or in height. */
-function outOfReach(from: Fix, p: Fix): boolean {
-  return unreachable(from, p.utc, p.lat, p.lon, GRID6_SLACK_KM) || tooSteep(from, p);
+/** True when `p` is higher than a balloon could have climbed from `from`. */
+function climbedTooFast(from: Fix, p: Fix): boolean {
+  return p.altitude_m > from.altitude_m && tooSteep(from, p);
+}
+
+/** True when `p` is at ground level, a long way below `from`, sooner than
+ * a balloon with its envelope whole gets there: what a spoofer's first fix
+ * looks like, and a fall of which nothing in between was heard. */
+function fellToGround(from: Fix, p: Fix): boolean {
+  return p.altitude_m < GROUND_M && from.altitude_m - p.altitude_m > FALL_M && tooSteep(from, p);
+}
+
+/** True when the newest believed fix was itself a fast drop from the one
+ * before: the balloon is on its way down. */
+function falling(kept: Fix[]): boolean {
+  const a = kept.at(-2);
+  const b = kept.at(-1);
+  return !!a && !!b && b.altitude_m < a.altitude_m && tooSteep(a, b);
 }
 
 /** True when `p` is where the GPS has already been caught putting the
@@ -152,19 +188,22 @@ function withSpoofer(anchor: Fix, caught: Fix[], p: Fix): boolean {
 
 /** How many of the newest believed fixes `p` shows to be a spoofer's: the
  * run of them more than FALL_M below both `p` and the believed fix before
- * the run, when `p` is within the balloon's reach of that fix. Zero when
- * there is no such run. A descent heard on the way down is not one: its
- * fixes step down a few hundred metres at a time, so none is FALL_M below
- * the fix before it. */
+ * the run, when `p` is within the balloon's reach of that fix and the run
+ * is at ground level and all at one height. Zero when there is no such
+ * run. A descent or a climb that was heard is not one: its fixes step a
+ * few hundred metres at a time, so none is FALL_M from the fix beside it.
+ * Nor is a balloon that sank in the night and rose again: it is low at
+ * more than one height, or above any ground. */
 function dipBefore(kept: Fix[], p: Fix): number {
   let i = kept.length;
   while (i > 0 && p.altitude_m - kept[i - 1]!.altitude_m > FALL_M) i--;
   if (i === 0 || i === kept.length) return 0;
   const before = kept[i - 1]!;
-  if (outOfReach(before, p)) return 0;
-  for (let j = i; j < kept.length; j++) {
-    if (before.altitude_m - kept[j]!.altitude_m <= FALL_M) return 0;
-  }
+  if (unreachable(before, p.utc, p.lat, p.lon, GRID6_SLACK_KM) || tooSteep(before, p)) return 0;
+  const heights = kept.slice(i).map((q) => q.altitude_m);
+  const top = Math.max(...heights);
+  if (before.altitude_m - top <= FALL_M || top >= GROUND_M
+    || top - Math.min(...heights) > HELD_M) return 0;
   return kept.length - i;
 }
 
@@ -183,34 +222,53 @@ export interface SpoofSplit {
  * input array itself when nothing is condemned. */
 export function splitSpoofed(track: TrackPoint[]): SpoofSplit {
   const kept: TrackPoint[] = [];
-  const spoofed: TrackPoint[] = [];
+  let spoofed: TrackPoint[] = [];
   // Condemned on a test of their own since the last fix believed: what the
   // spoofer is known to have said this time.
   let caught: TrackPoint[] = [];
-  let tookBack = false;
+  // Those of them condemned only for dropping to the ground in one step.
+  let fell: TrackPoint[] = [];
+  let reordered = false;
   for (const p of track) {
-    const anchor = kept.at(-1);
     let bad = p.spoof_note != null || pressureDisagrees(p);
+    let drop = false;
     let again = false;
-    if (!bad && anchor) {
+    if (!bad && kept.length) {
       const dip = dipBefore(kept, p);
       if (dip > 0) {
         spoofed.push(...kept.splice(-dip));
-        tookBack = true;
+        reordered = true;
       } else {
-        bad = outOfReach(anchor, p);
-        again = !bad && withSpoofer(anchor, caught, p);
+        const anchor = kept.at(-1)!;
+        bad = unreachable(anchor, p.utc, p.lat, p.lon, GRID6_SLACK_KM)
+          || climbedTooFast(anchor, p);
+        if (!bad && fellToGround(anchor, p) && !falling(kept)) {
+          if (fell.some((c) => c.altitude_m - p.altitude_m > SAME_HEIGHT_M)) {
+            // Lower again than a fix condemned for the same drop: a
+            // spoofer holds one height, so this is a fall, and those
+            // fixes were the balloon on its way down.
+            spoofed = spoofed.filter((c) => !fell.includes(c));
+            caught = caught.filter((c) => !fell.includes(c));
+            kept.push(...fell);
+            fell = [];
+          } else {
+            bad = drop = true;
+          }
+        }
+        again = !bad && withSpoofer(kept.at(-1)!, caught, p);
       }
     }
     if (bad || again) {
       spoofed.push(p);
       if (bad) caught.push(p);
+      if (drop) fell.push(p);
     } else {
       kept.push(p);
       caught = [];
+      fell = [];
     }
   }
-  if (tookBack) spoofed.sort((a, b) => a.utc.localeCompare(b.utc));
+  if (reordered) spoofed.sort((a, b) => a.utc.localeCompare(b.utc));
   return { track: spoofed.length ? kept : track, spoofed };
 }
 

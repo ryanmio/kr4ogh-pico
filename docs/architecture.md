@@ -79,13 +79,17 @@ usually the spoofer's own spot on the ground. The committed track and
 sets them aside before anything else reads the track. A fix is set aside
 when its BME280 pressure altitude and its GPS altitude are more than 3 km
 apart, or when the balloon could not have reached it from the last good fix:
-300 kt across the ground, 4 m/s up or down. The second is what catches a
-spoof on a tracker with no pressure sensor, since a spoofer near enough to
-reach still has its ground twelve kilometres down. While a spoof goes on,
-further fixes at the spoofer's height stay set aside however long it lasts.
-A spoofer first heard after a long silence passes those tests, as a balloon
+300 kt across the ground, 4 m/s of climb, or a drop to ground level in one
+step. The last is what catches a spoof on a tracker with no pressure sensor,
+since a spoofer near enough to reach still has its ground twelve kilometres
+down. A balloon falling fast is not taken for one: it passes through the
+heights in between, and a fast drop that ends above any ground, or that the
+next fix carries lower still, is believed. While a spoof goes on, further
+fixes at the spoofer's height stay set aside however long it lasts. A
+spoofer first heard after a long silence passes those tests, as a balloon
 that came down in the night would; it is believed until a fix back at float
-shows the balloon never came down, and is then set aside with the rest. Its
+arrives, and is then set aside with the rest when its fixes were all at
+ground level and all at one height. Its
 ghosts go with it. A spoofed fix is not drawn and feeds no
 stat, record or forecast. It still counts as the tracker being heard, so
 "last heard" and time aloft stay true while the spoof lasts, and the footer

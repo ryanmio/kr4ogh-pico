@@ -184,6 +184,9 @@ def test_a_spoofed_fix_within_the_winds_reach_is_not_believed():
              "altitude_m": 12400}
     assert not infer._believable(spoofed, before)
     assert infer._believable(after, before)
+    # A balloon falling that fast is half way down by then, not on the
+    # ground, and is believed.
+    assert infer._believable({**spoofed, "altitude_m": 6400}, before)
 
 
 def test_confirmed_tier_is_exactly_the_fingerprint_match(vector, built):

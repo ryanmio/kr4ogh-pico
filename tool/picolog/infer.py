@@ -40,8 +40,9 @@ raw spots every time and never touches them.
 "Believed" here is the site's GPS-spoof rule (src/lib/spoof.ts), mirrored
 so the two agree: a fix is set aside when its pressure altitude and GPS
 altitude are more than 3 km apart, or when it could not have been reached
-from the last believed fix at 300 kt across the ground and 4 m/s up or
-down. A spoofed confirmed fix stays
+from the last believed fix at 300 kt across the ground, or climbed faster
+than 4 m/s, or dropped to ground level in one step faster than that. A
+spoofed confirmed fix stays
 confirmed, exactly as before. It is simply not used to judge an inferred
 one.
 
@@ -91,6 +92,8 @@ GRID4_SLACK_KM = 140
 SPOOF_ALTITUDE_GAP_M = 3000
 SPOOF_MAX_SPEED_KT = 300
 SPOOF_MAX_VERTICAL_MPS = 4
+SPOOF_FALL_M = 5000
+SPOOF_GROUND_M = 5000
 
 KM_PER_NM = 1.852
 _EARTH_RADIUS_KM = 6371
@@ -159,14 +162,17 @@ def _reach_km(hours: float, kt: float) -> float:
 
 def _believable(fix: dict, anchor: dict | None) -> bool:
     """The site's spoof tests, fix by fix: False for one that fails the
-    pressure, the distance or the height test against the fix before."""
+    pressure or the distance test against the fix before, or that climbed
+    faster than a balloon does, or dropped to ground level in one step."""
     p = fix.get("pressure_hpa")
     if p is not None and p > 0 and abs(pressure_altitude_m(p) - fix["altitude_m"]) > SPOOF_ALTITUDE_GAP_M:
         return False
     if anchor is None:
         return True
     hours = _hours(fix["utc"], anchor["utc"])
-    if abs(fix["altitude_m"] - anchor["altitude_m"]) > SPOOF_MAX_VERTICAL_MPS * 3600 * hours:
+    rise = fix["altitude_m"] - anchor["altitude_m"]
+    if abs(rise) > SPOOF_MAX_VERTICAL_MPS * 3600 * hours and (
+            rise > 0 or (-rise > SPOOF_FALL_M and fix["altitude_m"] < SPOOF_GROUND_M)):
         return False
     km = haversine_km(anchor["lat"], anchor["lon"], fix["lat"], fix["lon"])
     return km <= SPOOF_MAX_SPEED_KT * KM_PER_NM * hours + GRID6_SLACK_KM

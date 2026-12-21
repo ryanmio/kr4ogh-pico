@@ -43,6 +43,8 @@ const GRID4_SLACK_KM = 140;
 const SPOOF_ALTITUDE_GAP_M = 3000;
 const SPOOF_MAX_SPEED_KT = 300;
 const SPOOF_MAX_VERTICAL_MPS = 4;
+const SPOOF_FALL_M = 5000;
+const SPOOF_GROUND_M = 5000;
 const KM_PER_NM = 1.852;
 const EARTH_RADIUS_KM = 6371;
 
@@ -134,15 +136,18 @@ function f0(x: number): string {
 }
 
 /** The site's spoof tests (lib/spoof.ts), fix by fix: false for one that
- * fails the pressure, the distance or the height test against the fix
- * before. */
+ * fails the pressure or the distance test against the fix before, or that
+ * climbed faster than a balloon does, or dropped to ground level in one
+ * step. */
 function believable(fix: KnownFix, anchor: KnownFix | null): boolean {
   const p = fix.pressure_hpa;
   if (p != null && p > 0
     && Math.abs(pressureAltitudeM(p) - fix.altitude_m) > SPOOF_ALTITUDE_GAP_M) return false;
   if (!anchor) return true;
   const h = hours(fix.utc, anchor.utc);
-  if (Math.abs(fix.altitude_m - anchor.altitude_m) > SPOOF_MAX_VERTICAL_MPS * 3600 * h) return false;
+  const rise = fix.altitude_m - anchor.altitude_m;
+  if (Math.abs(rise) > SPOOF_MAX_VERTICAL_MPS * 3600 * h
+    && (rise > 0 || (-rise > SPOOF_FALL_M && fix.altitude_m < SPOOF_GROUND_M))) return false;
   const km = haversineKm(anchor.lat, anchor.lon, fix.lat, fix.lon);
   return km <= SPOOF_MAX_SPEED_KT * KM_PER_NM * h + GRID6_SLACK_KM;
 }

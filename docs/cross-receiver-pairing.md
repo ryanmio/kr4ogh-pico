@@ -198,8 +198,9 @@ if **all** of these hold.
 
 "Believable" means the site's GPS-spoof tests (`src/lib/spoof.ts`),
 copied in. A fix whose pressure and GPS altitudes disagree by more than
-3 km, or that couldn't be reached at 300 kt across the ground and 4 m/s up
-or down, is never used as the fix the next one is measured from. It stays confirmed, exactly as before. It just
+3 km, or that couldn't be reached at 300 kt across the ground, or that
+climbed faster than 4 m/s or dropped to ground level in one step, is never
+used as the fix the next one is measured from. It stays confirmed, exactly as before. It just
 isn't trusted as a reference point.
 
 ### What is stored

@@ -12,6 +12,8 @@
  *    true fixes after it kept.
  * 1d. What the same tests would let through an hour on, and do not: a
  *    spoofer that keeps at it, and one first heard after a silence.
+ * 1e. What must not be taken for a spoof: a balloon falling fast with its
+ *    tracker still reporting, and one that came down and went back up.
  * 2. Every committed track: nothing condemned outside a known spoof, so the
  *    filter has not started eating honest flights -- ascents, overnight
  *    silences and the jet stream included.
@@ -301,6 +303,58 @@ const sank = splitSpoofed([
 ]);
 check("a balloon that sank in the night and stayed down is believed",
   sank.spoofed.length === 0);
+
+// ---------- 1e. falls, and dips that were real ----------
+
+const at = (hhmm: string, alt: number, lon = 60) =>
+  fix(`2026-12-22 ${hhmm}:00`, "ML00aa", 28, lon, alt, 40);
+const float2 = [at("06:04", 12400, 60.0), at("06:14", 12400, 60.2)];
+
+// A split seam, 5 m/s down, every report heard to the ground and after.
+const fall = splitSpoofed([...float2, at("06:24", 9400, 60.4), at("06:34", 6400, 60.5),
+  at("06:44", 3400, 60.6), at("06:54", 400, 60.7), at("07:04", 400, 60.7)]);
+check("a fall heard all the way down is believed, and so is where it landed",
+  fall.spoofed.length === 0);
+// Faster, so that even heard every time the last step to the ground is
+// more than five kilometres.
+const burst = splitSpoofed([...float2, at("06:24", 7000, 60.4), at("06:34", 1600, 60.5),
+  at("06:44", 0, 60.5)]);
+check("a balloon already falling is believed down to the ground",
+  burst.spoofed.length === 0);
+// The last report of a flight, twenty minutes after float and half way down.
+const last = splitSpoofed([...float2, at("06:34", 6400, 60.5)]);
+check("a single fast drop that ends above any ground is believed",
+  last.spoofed.length === 0);
+// Two reports missed, so the first heard is already low: alone it cannot
+// be told from a spoofer's first fix...
+const gap = [...float2, at("06:44", 3400, 60.6)];
+check("a single step from float to ground level is condemned",
+  splitSpoofed(gap).spoofed.length === 1);
+// ...and the next, lower still, tells it: a spoofer holds one height.
+const gapOn = splitSpoofed([...gap, at("06:54", 400, 60.7), at("07:04", 400, 60.7)]);
+check("until the fix after it is lower still, and then both are the fall",
+  gapOn.spoofed.length === 0 && gapOn.track.length === 5);
+check("a spoofer's second fix, at the height of its first, does not do that",
+  splitSpoofed([...gap, at("06:54", 3400, 60.6)]).spoofed.length === 2);
+
+// An iced balloon, as HB9TUP's on 2024-12-12: down in the evening unheard,
+// heard low at heights of its own, back at float the next day.
+const iced = splitSpoofed([...float2, at("15:04", 4800, 62), at("15:14", 3900, 62.2),
+  at("15:24", 4700, 62.4), fix("2026-12-23 08:04:00", "ML50aa", 28, 70, 12300, 40)]);
+check("a balloon that iced, sank and rose again keeps its low fixes",
+  iced.spoofed.length === 0);
+const icedHigh = splitSpoofed([...float2, at("15:04", 5800, 62), at("15:14", 5900, 62.2),
+  fix("2026-12-23 08:04:00", "ML50aa", 28, 70, 12300, 40)]);
+check("and so does one heard low at a single height, when that is above any ground",
+  icedHigh.spoofed.length === 0);
+// One that landed for the night and took off again, as G8KHW describes:
+// heard on the ground, and heard climbing out.
+const relaunch = splitSpoofed([...float2, at("15:04", 100, 62), at("15:14", 100, 62),
+  ...Array.from({ length: 12 }, (_, i) => fix(
+    `2026-12-23 0${8 + Math.floor(i / 6)}:${i % 6}4:00`, "ML10aa", 28, 62 + i * 0.1,
+    100 + (i + 1) * 900, 20))]);
+check("a balloon that landed and was heard climbing out again keeps its night on the ground",
+  relaunch.spoofed.length === 0);
 
 // ---------- 2. every committed track ----------
 
