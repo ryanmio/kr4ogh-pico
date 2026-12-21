@@ -196,10 +196,10 @@ if **all** of these hold.
 5. **It is the only one.** If two different messages in the same slot
    both pass, neither is taken and the cycle is marked **ambiguous**.
 
-"Believable" means the site's GPS-spoof rule (`src/lib/spoof.ts`),
+"Believable" means the site's GPS-spoof tests (`src/lib/spoof.ts`),
 copied in. A fix whose pressure and GPS altitudes disagree by more than
-3 km, or that couldn't be reached at 300 kt, is never used as the fix the
-next one is measured from. It stays confirmed, exactly as before. It just
+3 km, or that couldn't be reached at 300 kt across the ground and 4 m/s up
+or down, is never used as the fix the next one is measured from. It stays confirmed, exactly as before. It just
 isn't trusted as a reference point.
 
 ### What is stored

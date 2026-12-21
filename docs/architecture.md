@@ -78,8 +78,15 @@ usually the spoofer's own spot on the ground. The committed track and
 `/live/<id>/track.json` keep those fixes exactly as sent. `src/lib/spoof.ts`
 sets them aside before anything else reads the track. A fix is set aside
 when its BME280 pressure altitude and its GPS altitude are more than 3 km
-apart, or when the balloon could not have reached it from the last good fix
-at 300 kt. Its ghosts go with it. A spoofed fix is not drawn and feeds no
+apart, or when the balloon could not have reached it from the last good fix:
+300 kt across the ground, 4 m/s up or down. The second is what catches a
+spoof on a tracker with no pressure sensor, since a spoofer near enough to
+reach still has its ground twelve kilometres down. While a spoof goes on,
+further fixes at the spoofer's height stay set aside however long it lasts.
+A spoofer first heard after a long silence passes those tests, as a balloon
+that came down in the night would; it is believed until a fix back at float
+shows the balloon never came down, and is then set aside with the rest. Its
+ghosts go with it. A spoofed fix is not drawn and feeds no
 stat, record or forecast. It still counts as the tracker being heard, so
 "last heard" and time aloft stay true while the spoof lasts, and the footer
 says that the position shown is from before it. The pass runs before the

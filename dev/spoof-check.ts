@@ -6,6 +6,12 @@
  *    first spoofed fix carries that reading; the second has none and must
  *    be caught by distance alone. A true fix after the spoof must be taken
  *    back, and a ghost in the spoofer's square dropped.
+ * 1c. The spoof PT-02 met over southern Iran on 2026-12-21, as decoded: a
+ *    stock tracker, no pressure sensor, put on the sea at 0 m within the
+ *    wind's reach of its last fix. Caught by height, on arrival, and the
+ *    true fixes after it kept.
+ * 1d. What the same tests would let through an hour on, and do not: a
+ *    spoofer that keeps at it, and one first heard after a silence.
  * 2. Every committed track: nothing condemned outside a known spoof, so the
  *    filter has not started eating honest flights -- ascents, overnight
  *    silences and the jet stream included.
@@ -197,12 +203,112 @@ check("flights.toml: a missing field, a bad square or a stray field is refused",
   && rejects(toml(good.replace("FH17lx", "FH17")), /grid6/)
   && rejects(toml(`${good}\nlat = -12`), /unknown field/));
 
+// ---------- 1c. PT-02 over southern Iran ----------
+
+// As decoded on 2026-12-21. 06:54 to 07:14 and 07:34 went unheard, so the
+// spoofed 07:24 is forty minutes after the fix before it: 313 km, 254 kt,
+// inside the 300 kt the distance test allows.
+const oman = [
+  fix("2026-12-21 06:24:00", "LL97cg", 27.2708, 58.2083, 12380, 82),
+  fix("2026-12-21 06:34:00", "LL97fh", 27.3125, 58.4583, 12380, 82),
+  fix("2026-12-21 06:44:00", "LL97jj", 27.3958, 58.7917, 12380, 82),
+  fix("2026-12-21 07:24:00", "LL85hi", 25.3542, 56.625, 0, 30),
+  fix("2026-12-21 07:44:00", "ML07fu", 27.8542, 60.4583, 12400, 82),
+  fix("2026-12-21 07:54:00", "ML07kx", 27.9792, 60.875, 12400, 82),
+  fix("2026-12-21 08:04:00", "ML08nb", 28.0625, 61.125, 12380, 82),
+  fix("2026-12-21 08:24:00", "ML08vg", 28.2708, 61.7917, 12340, 82),
+];
+const omanGhosts: GhostPoint[] = [
+  { utc: "2026-12-21 08:14:00", grid4: "ML08", lat: 28.5, lon: 61, rx_station_count: 2 },
+];
+const om = believe(oman, omanGhosts);
+check("PT-02: the fix at 0 m is the one condemned, and the only one",
+  om.spoofed.map((p) => p.utc).join() === "2026-12-21 07:24:00",
+  om.spoofed.map((p) => p.utc.slice(11, 16)).join(", "));
+check("PT-02: the true fixes after it, and their ghost, are kept",
+  om.track.length === 7 && om.ghosts.length === 1);
+const omanThen = believe(oman.slice(0, 4), []);
+check("PT-02: condemned as it arrives, before any true fix is back",
+  omanThen.spoofed.length === 1
+  && spoofHeadline(omanThen.track, [], omanThen.spoofed) === "GPS spoofed since 07:24");
+
+// ---------- 1d. a spoofer that keeps at it ----------
+
+// PT01's spoofer, 450 km from the balloon, on a tracker with no sensor and
+// heard every ten minutes for three hours. Fifty minutes in, 450 km and
+// 10,700 m are both within reach of the last true fix.
+const held = [
+  ...iran.slice(0, 2).map(({ pressure_hpa, board_temp_c, humidity_pct, ...p }) => p),
+  ...Array.from({ length: 18 }, (_, i) => fix(
+    `2026-11-01 ${String(12 + Math.floor(i / 6)).padStart(2, "0")}:${i % 6}0:00`,
+    "LM43bm", 33.5208, 48.125, 200, 0)),
+];
+const hs = splitSpoofed(held);
+check("a spoofer heard for hours is condemned for hours, sensor or none",
+  hs.spoofed.length === 18 && hs.track.length === 2,
+  `${hs.spoofed.length} of 18`);
+const heldBack = splitSpoofed([
+  ...held, fix("2026-11-01 15:10:00", "LL59rl", 29.4792, 51.4583, 10900, 60),
+]);
+check("and the first true fix after those hours is taken back",
+  heldBack.track.at(-1)?.utc === "2026-11-01 15:10:00" && heldBack.spoofed.length === 18);
+// The balloon itself lower by then, though nowhere near the spoofer's
+// ground: not held to the spoof.
+const lower = splitSpoofed([
+  ...held, fix("2026-11-01 15:10:00", "LL59rl", 29.4792, 51.4583, 4800, 40),
+]);
+check("a balloon that came down some way during the spoof is believed where it is",
+  lower.track.at(-1)?.altitude_m === 4800);
+
+// The same spoofer first heard after the tracker had been silent for two
+// hours. Nothing tells its ground from a balloon that came down in that
+// time, so it is believed while that is all there is...
+const silent = [
+  fix("2026-11-01 09:40:00", "LL39nm", 29.5208, 47.125, 10920, 60),
+  fix("2026-11-01 09:50:00", "LL39pl", 29.4792, 47.2917, 10920, 58),
+  fix("2026-11-01 12:00:00", "LM43bm", 33.5208, 48.125, 200, 0),
+  fix("2026-11-01 12:10:00", "LM43bm", 33.5208, 48.125, 200, 0),
+  fix("2026-11-01 12:30:00", "LM43bm", 33.5208, 48.125, 200, 0),
+];
+check("a ground fix after a silence long enough to come down in is believed",
+  splitSpoofed(silent).spoofed.length === 0);
+// ...and taken back by the first fix at float, however much later: the
+// morning after here, when a climb back would have had the time.
+const morning = splitSpoofed([
+  ...silent, fix("2026-11-02 03:40:00", "ML05pq", 25.6875, 61.2917, 10860, 44),
+]);
+check("until a fix back at float shows the balloon never came down",
+  morning.spoofed.length === 3 && morning.track.length === 3
+  && morning.spoofed.every((p) => p.altitude_m === 200),
+  `${morning.spoofed.length} taken back`);
+check("the fixes taken back are in time order with the rest",
+  morning.spoofed.map((p) => p.utc).join() === [...morning.spoofed.map((p) => p.utc)].sort().join());
+
+// A real descent, heard on the way down, then one stray fix at float: the
+// descent happened, and the stray fix is the one out of reach.
+const down = Array.from({ length: 12 }, (_, i) => fix(
+  `2026-11-04 0${1 + Math.floor(i / 6)}:${i % 6}0:00`, "PM03aa", 33.0, 124.0 + i * 0.1,
+  10900 - i * 600, 30));
+const stray = fix("2026-11-04 03:00:00", "PM13aa", 33.0, 125.3, 12000, 30);
+const ds = splitSpoofed([...down, stray]);
+check("a descent heard step by step is not taken back by a stray high fix",
+  ds.track.length === 12 && ds.spoofed.length === 1 && ds.spoofed[0] === stray);
+// And one that happened unheard, the balloon then floating low for good.
+const sank = splitSpoofed([
+  ...silent.slice(0, 2),
+  ...Array.from({ length: 6 }, (_, i) => fix(
+    `2026-11-02 04:${i}0:00`, "LL69aa", 29.0, 52.0 + i * 0.1, 4200, 30)),
+]);
+check("a balloon that sank in the night and stayed down is believed",
+  sank.spoofed.length === 0);
+
 // ---------- 2. every committed track ----------
 
 // Spoofs seen in real flights, so the committed tracks can carry them and
 // still pass: flight id, and the window the spoofing fell in.
 const KNOWN_SPOOFS: Record<string, [string, string][]> = {
   PT01: [["2026-11-01 12:00:00", "2026-11-02 00:00:00"]],
+  PT02: [["2026-12-21 07:24:00", "2026-12-21 07:34:00"]],
 };
 
 const tracks = join(dirname(fileURLToPath(import.meta.url)), "../src/data/tracks");

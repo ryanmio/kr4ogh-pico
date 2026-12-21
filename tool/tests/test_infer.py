@@ -172,6 +172,20 @@ def test_spoofed_fixes_would_fail_the_plausibility_checks():
          "altitude_m": 200, "pressure_hpa": 250}, before)
 
 
+def test_a_spoofed_fix_within_the_winds_reach_is_not_believed():
+    """PT-02 over southern Iran, 21 Dec 07:24: no pressure sensor, and
+    forty minutes after the fix before it, so its 313 km are within reach
+    at 254 kt. Its 0 m are not: 12,380 m down in that time is 5 m/s."""
+    before = {"utc": "2026-12-21 06:44:00", "lat": 27.39583, "lon": 58.79167,
+              "altitude_m": 12380}
+    spoofed = {"utc": "2026-12-21 07:24:00", "lat": 25.35417, "lon": 56.625,
+               "altitude_m": 0}
+    after = {"utc": "2026-12-21 07:44:00", "lat": 27.85417, "lon": 60.45833,
+             "altitude_m": 12400}
+    assert not infer._believable(spoofed, before)
+    assert infer._believable(after, before)
+
+
 def test_confirmed_tier_is_exactly_the_fingerprint_match(vector, built):
     """The inferred tier only fills cycles the confirmed tier left empty;
     every confirmed row is what fingerprint pairing alone produces."""

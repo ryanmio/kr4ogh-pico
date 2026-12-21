@@ -42,6 +42,7 @@ const GRID6_SLACK_KM = 15;
 const GRID4_SLACK_KM = 140;
 const SPOOF_ALTITUDE_GAP_M = 3000;
 const SPOOF_MAX_SPEED_KT = 300;
+const SPOOF_MAX_VERTICAL_MPS = 4;
 const KM_PER_NM = 1.852;
 const EARTH_RADIUS_KM = 6371;
 
@@ -132,14 +133,18 @@ function f0(x: number): string {
   return String(Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r);
 }
 
-/** The site's spoof rule (lib/spoof.ts): false for a fix it sets aside. */
+/** The site's spoof tests (lib/spoof.ts), fix by fix: false for one that
+ * fails the pressure, the distance or the height test against the fix
+ * before. */
 function believable(fix: KnownFix, anchor: KnownFix | null): boolean {
   const p = fix.pressure_hpa;
   if (p != null && p > 0
     && Math.abs(pressureAltitudeM(p) - fix.altitude_m) > SPOOF_ALTITUDE_GAP_M) return false;
   if (!anchor) return true;
+  const h = hours(fix.utc, anchor.utc);
+  if (Math.abs(fix.altitude_m - anchor.altitude_m) > SPOOF_MAX_VERTICAL_MPS * 3600 * h) return false;
   const km = haversineKm(anchor.lat, anchor.lon, fix.lat, fix.lon);
-  return km <= SPOOF_MAX_SPEED_KT * KM_PER_NM * hours(fix.utc, anchor.utc) + GRID6_SLACK_KM;
+  return km <= SPOOF_MAX_SPEED_KT * KM_PER_NM * h + GRID6_SLACK_KM;
 }
 
 /** Our Regular messages by cycle, each cycle's square put to a vote by
