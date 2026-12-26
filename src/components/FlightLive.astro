@@ -675,9 +675,14 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       };
       if (picked && lap) {
         const label = spanLabel(track, of, picked);
-        div.append(step(-1), button(`Lap ${lap} \u00b7 ${label}`,
-          `Lap ${lap} of the globe, ${label}: the map and the charts show it alone`, true),
-          step(1));
+        const b = button(`Lap ${lap}`,
+          `Lap ${lap} of the globe, ${label}: the map and the charts show it alone`, true);
+        // The dates are left out on a phone, whose map has no room for them.
+        const dates = document.createElement("span");
+        dates.className = "lap-dates";
+        dates.textContent = ` \u00b7 ${label}`;
+        b.append(dates);
+        div.append(step(-1), b, step(1));
       } else if (picked) {
         div.append(button(spanLabel(track, of, picked), picked.from === picked.to
           ? `Day ${picked.from} of the flight: the map and the charts show it alone`

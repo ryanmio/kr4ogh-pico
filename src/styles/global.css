@@ -1162,6 +1162,9 @@ a.fv-chip { text-decoration: none; }
   }
   .fv-top .unit-toggle button { font-size: 0.72rem; padding: 0.28rem 0.6rem; }
   .fv-ctl-slot { display: none; }
+  /* On the map a picked lap is its number alone; its dates take the width
+     the other controls need. */
+  .days-toggle .lap-dates { display: none; }
 
   /* .fv doubled to keep outranking the desktop rule above. */
   .fv .fv-map-slot {
