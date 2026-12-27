@@ -17,7 +17,7 @@
  */
 import { parseUtc } from "../format";
 import { channel20m, slotMinute, type Channel } from "../wspr/channels";
-import { BAND_CODES, ENDPOINT, wsprTime } from "../wspr/query";
+import { askWspr, BAND_CODES, wsprTime } from "../wspr/query";
 import { rowTime, type CameraRow } from "./messages";
 import { SLOTS } from "./v31";
 
@@ -66,11 +66,8 @@ export function cameraQuery(ch: Channel, band: number, from: Date, to: Date): st
 }
 
 async function fetchRows(query: string, signal?: AbortSignal): Promise<CameraRow[]> {
-  const url = `${ENDPOINT}?query=${encodeURIComponent(query + " FORMAT JSON")}`;
-  const resp = await fetch(url, { signal });
-  if (!resp.ok) throw new Error(`wspr.live responded ${resp.status}`);
-  const body = (await resp.json()) as { data: Record<string, unknown>[] };
-  return body.data.map((r) => ({
+  const rows = await askWspr<Record<string, unknown>>(query, signal);
+  return rows.map((r) => ({
     time: String(r.time), tx_sign: String(r.tx_sign), tx_loc: String(r.tx_loc ?? ""),
     power: Number(r.power), receivers: Number(r.receivers), snr: Number(r.snr),
   }));

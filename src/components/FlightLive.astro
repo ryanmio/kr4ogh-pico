@@ -221,6 +221,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
   import { refreshTrack } from "../lib/livetrack";
   import { expectedWake, wakeCutoff, type Wake } from "../lib/wake";
   import { fmtSun, sunAt } from "../lib/sun";
+  import { dropStalled } from "../lib/wspr/query";
   import { mergeTrack } from "../lib/wspr/track";
   import { METRICS, isMetricKey, type MetricKey } from "../lib/metrics";
   import {
@@ -369,6 +370,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
     const nextLink = root.querySelector<HTMLAnchorElement>("#next-flight")!;
     const overlayBtn = root.querySelector<HTMLButtonElement>("#overlay-toggle")!;
     const REFRESH_MS = 2 * 60 * 1000;
+    const HIDDEN_REFRESH_MS = 12 * 60 * 60 * 1000;
     // How long a refresh waits for the forecast before drawing without it.
     const FORECAST_WAIT_MS = 2000;
     // Other flights on the same map (lib/overlay.ts): what the address
@@ -877,7 +879,13 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       // A spot's tooltip: hovered with a mouse, tapped on a phone.
       held.on("tooltipopen", () => actOnce("Map spot", { view, flight: meta.flight_id }));
       mapSlot.addEventListener("wheel", onInteract, { passive: true });
-      held.getContainer().addEventListener("dblclick", onInteract);
+      mapSlot.addEventListener("dblclick", onInteract);
+      // The slot outlives the map, so these two would pile up on it, a pair
+      // for every redraw.
+      held.on("unload", () => {
+        mapSlot.removeEventListener("wheel", onInteract);
+        mapSlot.removeEventListener("dblclick", onInteract);
+      });
       held.zoomControl?.getContainer()?.addEventListener("click", onInteract);
       addWeatherControl(held, {
         ...(wide ? { into: ctlSlot } : { position: "bottomleft" as const }),
@@ -1058,6 +1066,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
      * here changes nothing but the card. Redraws the card, and the panel
      * if it is the one open, when the answer changed anything. */
     let cameraBusy = false;
+    let cameraAsking: Promise<unknown> | undefined;
     async function updateCamera() {
       if (!hasCamera() || cameraBusy) return;
       cameraBusy = true;
@@ -1070,7 +1079,9 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
             cam = camMod.demoState(file.default as never);
           }
         } else {
-          cam = await camMod.refreshCamera(meta, cam ?? camMod.EMPTY);
+          const asked = camMod.refreshCamera(meta, cam ?? camMod.EMPTY);
+          cameraAsking = asked;
+          cam = await asked;
         }
         if (cam !== before) {
           renderSidebar();
@@ -1817,15 +1828,19 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
     });
 
     // One check in flight at a time: the timer and a tab waking up can
-    // both ask in the same moment.
-    let updating = false;
+    // both ask in the same moment. It always settles, because a request
+    // that hangs is given up (lib/wspr/query.ts).
+    let asking: Promise<unknown> | null = null;
     async function update() {
       // The camera has its own answer to wait for, and waits for it alone.
       void updateCamera();
+      if (asking) return;
       if (ended()) {
         // Nothing to ask about this flight: the committed track is the
         // whole of it. A live flight overlaid on it still moves.
-        const overlayAdded = await refreshOverlays();
+        const ask = refreshOverlays().finally(() => { asking = null; });
+        asking = ask;
+        const overlayAdded = await ask;
         if (firstPaint) {
           await drawFirst();
           renderSidebar();
@@ -1838,17 +1853,17 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
           : "No positions recorded";
         return;
       }
-      if (updating) return;
-      updating = true;
       // The page's first forecast request goes out beside the wspr.live
       // queries rather than after them, if the bundled track is one to
       // predict from. Nothing is drawn from it until syncForecast has
       // judged it against the track wspr.live brings up to date.
       const askedAt = site.forecast && forecastOrigin(track, meta.float_m ?? null)
         ? askAhead(site.forecast, meta.flight_id) : null;
-      const [result, overlayAdded] = await Promise.all([
+      const ask = Promise.all([
         refreshTrack(meta, track, ghosts, spoofed, { detect }), refreshOverlays(),
-      ]).finally(() => { updating = false; });
+      ]).finally(() => { asking = null; });
+      asking = ask;
+      const [result, overlayAdded] = await ask;
       if (result.error) {
         // The bundled track is all there is; show it rather than a spinner
         // that will never resolve.
@@ -1927,17 +1942,42 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
     // The overlays' committed tracks come first, so the opening draw has
     // them; the timer then runs whatever the flight's own state, because
     // a closed flight can carry a live one on its map.
-    await loadOverlays();
-    // A `?p=records` arrival wants the other flights on the opening draw.
-    if (panel === "records") await loadRecordOverlays();
+    const overlaysIn = (async () => {
+      await loadOverlays();
+      // A `?p=records` arrival wants the other flights on the opening draw.
+      if (panel === "records") await loadRecordOverlays();
+    })();
+    // But this flight does not wait on another's file for good: past this
+    // it is asked about and drawn alone, and the others join it when they
+    // arrive, the way they do when the button brings them.
+    const inTime = await Promise.race([
+      overlaysIn.then(() => true),
+      new Promise<boolean>((r) => setTimeout(() => r(false), 6000)),
+    ]);
+    if (!inTime) void overlaysIn.then(() => drawMapAgain());
     update();
     // If wspr.live hangs rather than failing, the bundled track appears
     // anyway; a late answer then lands through the normal refresh path.
     setTimeout(() => void drawFirst(), 6000);
-    setInterval(update, REFRESH_MS);
+    // Only while somebody can see it: wspr.live is run by volunteers, and a
+    // tab left behind overnight has nobody to show the answer to. The
+    // handler below catches it up when it is looked at again. A hidden tab
+    // still asks twice a day, because a refresh looks back three days at
+    // most (lib/livetrack.ts) and one hidden for longer would come back
+    // with a hole in its track.
+    let asked = Date.now();
+    setInterval(() => {
+      if (document.visibilityState !== "visible" && Date.now() - asked < HIDDEN_REFRESH_MS) return;
+      asked = Date.now();
+      update();
+    }, REFRESH_MS);
     // A phone that has been asleep should catch up the moment it is looked at.
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") update();
+    // What it was asking when it fell asleep is not coming, and would hold
+    // up the new ask, so that is put away first.
+    document.addEventListener("visibilitychange", async () => {
+      if (document.visibilityState !== "visible") return;
+      if (dropStalled()) await Promise.allSettled([asking, cameraAsking]);
+      update();
     });
   }
 </script>

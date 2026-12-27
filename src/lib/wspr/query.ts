@@ -98,11 +98,72 @@ export function telemetryCandidatesQuery(
     + `AND toMinute(time) % 10 = ${Math.trunc(telemetryMinute)}`;
 }
 
-/** Run a query against wspr.live and return raw rows. */
-export async function fetchSpots(query: string, signal?: AbortSignal): Promise<Spot[]> {
+/** A request that has brought nothing for this long is given up. A silence
+ * rather than a total, because a stale track over a poor phone connection
+ * is a few MB that take most of a minute and are still arriving; what a
+ * dead connection has in common is that nothing comes at all. It stays
+ * well inside the page's two-minute refresh, so a hung request never costs
+ * the refresh after it. */
+const SILENCE_MS = 30_000;
+/** And this long is the end of one that keeps trickling. */
+const TOTAL_MS = 5 * 60_000;
+
+/** The requests now out, for dropStalled. */
+const out = new Set<{ heardMs: number; stop: () => void }>();
+
+/** Give up the requests that have been silent too long by the wall clock,
+ * and say whether there were any. The timers below do not run while a
+ * phone sleeps, so on waking they still have their time to serve, on a
+ * connection that is long gone. */
+export function dropStalled(): boolean {
+  const stalled = [...out].filter((r) => Date.now() - r.heardMs >= SILENCE_MS);
+  for (const r of stalled) r.stop();
+  return stalled.length > 0;
+}
+
+/** Run a query against wspr.live and return its rows. Rejects when the
+ * answer stalls, so that a caller waiting its turn always gets one; it is
+ * not asked again here, the page's timer does that. The signals are joined
+ * by hand because AbortSignal.any and .timeout are newer than some of the
+ * phones this page otherwise works on. */
+export async function askWspr<T>(query: string, signal?: AbortSignal): Promise<T[]> {
   const url = `${ENDPOINT}?query=${encodeURIComponent(query + " FORMAT JSON")}`;
-  const resp = await fetch(url, { signal });
-  if (!resp.ok) throw new Error(`wspr.live responded ${resp.status}`);
-  const body = (await resp.json()) as { data: Spot[] };
-  return body.data;
+  const ctl = new AbortController();
+  const stop = () => ctl.abort();
+  if (signal?.aborted) stop();
+  signal?.addEventListener("abort", stop);
+  const request = { heardMs: Date.now(), stop };
+  out.add(request);
+  let silence = setTimeout(stop, SILENCE_MS);
+  const total = setTimeout(stop, TOTAL_MS);
+  const heard = () => {
+    request.heardMs = Date.now();
+    clearTimeout(silence);
+    silence = setTimeout(stop, SILENCE_MS);
+  };
+  try {
+    const resp = await fetch(url, { signal: ctl.signal });
+    if (!resp.ok) throw new Error(`wspr.live responded ${resp.status}`);
+    heard();
+    // Read piece by piece, since resp.json() would not say that the body
+    // is still coming.
+    const reader = resp.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    for (let r = await reader.read(); !r.done; r = await reader.read()) {
+      heard();
+      text += decoder.decode(r.value, { stream: true });
+    }
+    return (JSON.parse(text + decoder.decode()) as { data: T[] }).data;
+  } finally {
+    clearTimeout(silence);
+    clearTimeout(total);
+    out.delete(request);
+    signal?.removeEventListener("abort", stop);
+  }
+}
+
+/** Run a query for raw spots. */
+export function fetchSpots(query: string, signal?: AbortSignal): Promise<Spot[]> {
+  return askWspr<Spot>(query, signal);
 }

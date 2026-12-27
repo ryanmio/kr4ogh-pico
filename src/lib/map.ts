@@ -1034,6 +1034,12 @@ function smoothWheelZoom(map: L.Map): void {
     el.removeEventListener("wheel", onWheel);
     if (frame) cancelAnimationFrame(frame);
     clearTimeout(settle);
+    // Leaflet leaves one of its own behind as well: 1.9.4 listens for
+    // "scroll" on the container and `remove()` never takes it off, so the
+    // element kept every map ever drawn in it, layers and all. By "unload"
+    // Leaflet is done with the container, so this clears whatever it still
+    // has there rather than naming that one listener.
+    L.DomEvent.off(el);
   });
 }
 

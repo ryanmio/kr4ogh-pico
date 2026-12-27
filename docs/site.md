@@ -30,8 +30,10 @@ callsign.
    worked out from each report's position and time (`src/lib/sun.ts`). Its
    card gives the range the tracker has been heard under.
 
-The page refreshes every two minutes, on the Refresh button, and whenever a
-backgrounded tab becomes visible again.
+The page refreshes every two minutes while it can be seen, and whenever a
+backgrounded tab becomes visible again. A hidden tab asks only twice a day,
+enough that its catch-up never has to reach past the three-day limit on a
+refresh's window.
 
 Consequences worth knowing:
 
