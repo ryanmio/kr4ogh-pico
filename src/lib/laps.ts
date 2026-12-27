@@ -36,10 +36,13 @@ export function lapStarts(track: TrackPoint[]): number[] {
   const lons = unwrapLons(track);
   const start = lons[0]!;
   const out: number[] = [];
+  // The confirmed fix past the line in hand. The next line is further on, so
+  // the search for a fix past that one carries on from here.
+  let c = 0;
   for (let n = 1; ; n++) {
     const past = (i: number) => Math.abs(lons[i]! - start) - 360 * n >= 0;
-    const c = track.findIndex((p, i) => !isInferred(p) && past(i));
-    if (c < 0) return out;
+    while (c < track.length && (isInferred(track[c]!) || !past(c))) c++;
+    if (c === track.length) return out;
     // Back to the start of the run past the line that the confirmed fix
     // ends: every fix in it was past it. Never before the previous lap.
     let j = c;
@@ -55,16 +58,13 @@ export function lapStarts(track: TrackPoint[]): number[] {
 export function lapSpans(track: TrackPoint[], days: number[]): DaySpan[] {
   const starts = lapStarts(track);
   if (starts.length < LAPS_MIN || days.length !== track.length) return [];
-  const lapAt = (i: number) => {
-    let n = 0;
-    while (n < starts.length && i >= starts[n]!) n++;
-    return n;
-  };
   // Each day to the lap with most of its fixes; a tie to the later one.
   const counts = new Map<number, Map<number, number>>();
+  let at = 0; // the lap fix i is in
   track.forEach((_, i) => {
+    while (at < starts.length && i >= starts[at]!) at++;
     const byLap = counts.get(days[i]!) ?? new Map<number, number>();
-    byLap.set(lapAt(i), (byLap.get(lapAt(i)) ?? 0) + 1);
+    byLap.set(at, (byLap.get(at) ?? 0) + 1);
     counts.set(days[i]!, byLap);
   });
   const spans: (DaySpan | undefined)[] = [];

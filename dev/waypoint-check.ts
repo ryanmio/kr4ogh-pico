@@ -24,6 +24,9 @@
  *    every silence of every flight, and every one the rule accepts has to
  *    be inside the corridor the fixes allow. Then the same with a spoofed
  *    fix nearby, where none may be accepted at all.
+ * 6. The fix nearest a ghost in time and the silence before it, looked up
+ *    without walking the track: the answers a walk gives, with equal times,
+ *    ties, nothing at all, and the spoofed fixes after the rest.
  *
  * Run:  npm run waypoint-check
  */
@@ -32,9 +35,9 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { flightLegs, flightLine, flightLineBetween, unwrapLons } from "../src/lib/basemap";
 import { daysWithData, flightDays, spanIndexes } from "../src/lib/days";
-import { haversineKm, parseUtc, trackStats } from "../src/lib/format";
+import { firstPast, haversineKm, parseUtc, trackStats } from "../src/lib/format";
 import {
-  heardUntil, lastKnown, trailingGhosts, unwrapGhostLons, WAYPOINT_GAP_MS,
+  heardUntil, lastKnown, settledGhosts, trailingGhosts, unwrapGhostLons, WAYPOINT_GAP_MS,
   WAYPOINT_MAX_DETOUR, WAYPOINT_MIN_KM, waypoints,
 } from "../src/lib/ghosts";
 import { believe } from "../src/lib/spoof";
@@ -382,6 +385,31 @@ for (const id of ids) {
     if (got.length < 2 || got.join("|") !== want.join("|")) bad++;
   }
   check(bad === 0, `${id}: ${n} spans of days, each the whole line's own stretch`);
+}
+
+console.log("\n6. Looking a time up\n");
+{
+  const times = [1, 2, 2, 2, 5, 9, 9];
+  const probes = [0, 1, 1.5, 2, 3, 3.5, 4, 5, 7, 8, 9, 10];
+  check(probes.every((h) => [0, 1, 4, 7].every((n) => {
+    const walked = times.slice(0, n).findIndex((t) => t > h);
+    return firstPast(n, (i) => times[i]! > h) === (walked < 0 ? n : walked);
+  })), "the first time past another is the one a walk finds, or none");
+  // Each fix at a longitude of its own, so the answer says which was picked.
+  const track = times.map((h) => fix(h, 0, 0));
+  const picked = unwrapGhostLons(
+    track, times.map((_, i) => 1000 * i), probes.map((h) => ghost(h, 0, 0)));
+  const walked = probes.map((h) => times.reduce((best, t, i) =>
+    Math.abs(t - h) < Math.abs(times[best]! - h) ? i : best, 0));
+  check(picked.every((lon, k) => Math.abs(lon - 1000 * walked[k]!) <= 180),
+    "a ghost goes by the nearest fix, the first of any as near");
+  const g = [ghost(10, 0, 0)];
+  const now = parseUtc(utc(10.05));
+  const held = (...heard: number[]) =>
+    settledGhosts(g, heard.map((h) => fix(h, 0, 0)), now).length === 0;
+  check(!held() && !held(1, 8.9), "a young ghost after more than an hour of nothing is shown");
+  check(held(1, 9) && held(1, 9.8), "one heard within the hour of another report is held");
+  check(held(1, 9.8, 3) && held(1, 3, 9.8), "wherever in the list that report is");
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

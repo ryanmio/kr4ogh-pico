@@ -71,7 +71,7 @@
  * committed track and /live/<id>/track.json keep every fix the tracker
  * sent.
  */
-import { haversineKm, parseUtc } from "./format";
+import { firstPast, haversineKm, parseUtc } from "./format";
 import { resolveTrackSpeeds } from "./speed";
 import type { GhostPoint, TrackPoint } from "./types";
 
@@ -276,7 +276,8 @@ export function splitSpoofed(track: TrackPoint[]): SpoofSplit {
  * check, only its grid square, so it goes when that square is one a
  * spoofed fix reported around the same time, or when it is out of reach of
  * the believed fix before it (after it, for a ghost older than the whole
- * track). Returns the input array itself when nothing is dropped. */
+ * track). `track` is oldest first. Returns the input array itself when
+ * nothing is dropped. */
 export function dropSpoofedGhosts(
   track: TrackPoint[], spoofed: TrackPoint[], ghosts: GhostPoint[],
 ): GhostPoint[] {
@@ -289,12 +290,8 @@ export function dropSpoofedGhosts(
     if (spoofedAt.some((s) => s.grid4 === g.grid4 && Math.abs(s.t - t) <= SPOOF_SQUARE_WINDOW_MS)) {
       return false;
     }
-    let anchor: TrackPoint | undefined;
-    for (const p of track) {
-      if (p.utc > g.utc) break;
-      anchor = p;
-    }
-    anchor ??= track[0];
+    const after = firstPast(track.length, (i) => track[i]!.utc > g.utc);
+    const anchor = track[Math.max(0, after - 1)];
     return !anchor || !unreachable(anchor, g.utc, g.lat, g.lon, GRID4_SLACK_KM);
   });
   return out.length === ghosts.length ? ghosts : out;
