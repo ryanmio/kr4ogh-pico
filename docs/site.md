@@ -340,7 +340,12 @@ The page holds an answer for its newest report for half an hour, and any
 other answer for a minute, so the two-minute rebuild asks the notifier at
 most once each time. The notifier's answer is cached a minute at the edge.
 The refresh waits two seconds for the answer and draws without it past
-that; a late answer redraws when it lands.
+that; a late answer redraws when it lands. On arrival the page asks
+alongside its wspr.live queries, not after them, and the two seconds run
+from then. The answer is still judged against the track wspr.live brought
+up to date, and used in place of the request that would have followed. So
+a load asks once, as it would have; only a load that finds wspr.live out
+of reach asks once where it would not have asked at all.
 
 The line is on by default. A **Predicted path** button beside the weather switch
 turns it off, remembered per browser; `?f=n` in a link hides it and `?f=y`

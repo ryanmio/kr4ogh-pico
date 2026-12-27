@@ -266,7 +266,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
     resolveView, saveView, urlWithView, type ViewMode,
   } from "../lib/viewmode";
   import {
-    fetchForecast, forecastOrigin, HORIZON_HOURS, QUIET, resolveForecastMode,
+    askAhead, fetchForecast, forecastOrigin, HORIZON_HOURS, QUIET, resolveForecastMode,
     saveForecastMode, urlWithForecast, type Forecast, type ForecastMode,
   } from "../lib/forecast";
 
@@ -1853,6 +1853,12 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
           : "No positions recorded";
         return;
       }
+      // The page's first forecast request goes out beside the wspr.live
+      // queries rather than after them, if the bundled track is one to
+      // predict from. Nothing is drawn from it until syncForecast has
+      // judged it against the track wspr.live brings up to date.
+      const askedAt = site.forecast && forecastOrigin(track, meta.float_m ?? null)
+        ? askAhead(site.forecast, meta.flight_id) : null;
       const ask = Promise.all([
         refreshTrack(meta, track, ghosts, spoofed, { detect }), refreshOverlays(),
       ]).finally(() => { asking = null; });
@@ -1883,8 +1889,11 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       // date now; but the map does not wait long for the notifier, and a slow
       // answer redraws when it lands.
       const fc = syncForecast();
+      // The first draw has been waiting since the request went out. A map
+      // already up (wspr.live took too long) waits like any refresh.
+      const waited = askedAt !== null && firstPaint ? Date.now() - askedAt : 0;
       const fcChanged = await Promise.race([
-        fc, new Promise<null>((r) => setTimeout(() => r(null), FORECAST_WAIT_MS)),
+        fc, new Promise<null>((r) => setTimeout(() => r(null), Math.max(0, FORECAST_WAIT_MS - waited))),
       ]);
       if (fcChanged === null) {
         void fc.then((changed) => { if (changed && !firstPaint) drawMapAgain(); });
