@@ -160,6 +160,9 @@ export function renderChart(container: HTMLElement, spec: ChartSpec): void {
   const x = folds.length
     ? foldedScale(t0, t1, folds, M.left, plotW, band)
     : (t: number) => M.left + ((t - t0) / Math.max(1, t1 - t0)) * plotW;
+  // Where each report falls, worked out once: on a folded axis x() walks
+  // every fold, too much to repeat for every report on every mouse move.
+  const xs = values.map((p) => x(p.t));
   const y = (v: number) =>
     H - M.bottom - ((v - yLo) / Math.max(1e-9, yHi - yLo)) * (H - M.top - M.bottom);
 
@@ -231,7 +234,7 @@ export function renderChart(container: HTMLElement, spec: ChartSpec): void {
       d = "";
       runLen = 0;
     }
-    d += `${newRun ? "M" : "L"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`;
+    d += `${newRun ? "M" : "L"}${xs[i]!.toFixed(1)},${y(p.v).toFixed(1)}`;
     runLen++;
   }
   if (d) closeRun(values[values.length - 1]!);
@@ -281,11 +284,11 @@ export function renderChart(container: HTMLElement, spec: ChartSpec): void {
    * folded axis those differ. */
   const nearest = (clientX: number) => {
     const xAt = unitsAt(clientX);
-    let best = values[0]!;
-    for (const p of values) {
-      if (Math.abs(x(p.t) - xAt) < Math.abs(x(best.t) - xAt)) best = p;
+    let best = 0;
+    for (let i = 1; i < xs.length; i++) {
+      if (Math.abs(xs[i]! - xAt) < Math.abs(xs[best]! - xAt)) best = i;
     }
-    return best;
+    return values[best]!;
   };
 
   const onPick = spec.onPick;
