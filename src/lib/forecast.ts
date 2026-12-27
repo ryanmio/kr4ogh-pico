@@ -190,6 +190,48 @@ let cached: {
  * object however many times it is fetched. */
 let lastLine: { sig: string; line: Forecast } | null = null;
 let lastServed: { who: string; served: ServedForecast } | null = null;
+/** The request askAhead sent, until fetchForecast takes it. */
+let ahead: {
+  who: string; at: number; answer: Promise<ServedForecast | null>;
+  got: ServedForecast | null;
+} | null = null;
+
+/** One read of the notifier's kept answer; null when out of reach. */
+async function ask(base: string, flightId: string): Promise<ServedForecast | null> {
+  try {
+    const r = await fetch(
+      `${base.replace(/\/+$/, "")}/forecast/${encodeURIComponent(flightId)}`);
+    return r.ok ? await r.json() as ServedForecast : null;
+  } catch {
+    return null; // asked again on the next rebuild
+  }
+}
+
+/** Send the page's first request before its track is up to date: the
+ * address needs only the flight, so it need not wait for wspr.live. The
+ * answer is not looked at here. fetchForecast takes it in place of a
+ * request of its own, and judges it against the track as it is by then.
+ * Returns when it was sent, or null having sent nothing: once the page
+ * has asked, later refreshes wait their turn as they always did. */
+export function askAhead(
+  base: string, flightId: string, now: number = Date.now(),
+): number | null {
+  if (ahead || cached) return null;
+  const mine = {
+    who: `${base}|${flightId}`, at: now, answer: ask(base, flightId),
+    got: null as ServedForecast | null,
+  };
+  void mine.answer.then((served) => { mine.got = served; });
+  ahead = mine;
+  return mine.at;
+}
+
+/** Whether an answer is the last word on `origin`; see SETTLED_MS. */
+function settles(
+  served: ServedForecast | null, result: ForecastResult, origin: ForecastOrigin,
+): boolean {
+  return result === QUIET || (result !== null && served!.forecast!.from.utc === origin.utc);
+}
 
 /** The predicted path for `origin`, read from the notifier at `base`.
  *
@@ -206,29 +248,31 @@ export function fetchForecast(
     && now - cached.at < (cached.settled ? SETTLED_MS : UNSETTLED_MS)) {
     return cached.promise;
   }
-  const entry = { key, at: now, settled: false, promise: null as unknown as Promise<ForecastResult> };
+  const who = `${base}|${flightId}`;
+  const early = ahead?.who === who ? ahead : null;
+  ahead = null;
+  let sent = early?.answer;
+  let at = now;
+  // Asked a while ago, because wspr.live was slow or out: held to the same
+  // terms as any other answer, so only a settled one still does.
+  if (early && now - early.at >= UNSETTLED_MS) {
+    if (now - early.at < SETTLED_MS
+      && settles(early.got, usable(early.got, track, origin, now), origin)) at = early.at;
+    else sent = undefined;
+  }
+  const entry = { key, at, settled: false, promise: null as unknown as Promise<ForecastResult> };
   entry.promise = (async (): Promise<ForecastResult> => {
     // The last answer stands in when the notifier cannot be reached: it is
     // judged against the track again below, like a fresh one.
-    const who = `${base}|${flightId}`;
     let served = lastServed?.who === who ? lastServed.served : null;
-    try {
-      const r = await fetch(
-        `${base.replace(/\/+$/, "")}/forecast/${encodeURIComponent(flightId)}`);
-      if (r.ok) {
-        served = await r.json() as ServedForecast;
-        lastServed = { who, served };
-      }
-    } catch {
-      /* out of reach: asked again on the next rebuild */
+    const answer = await (sent ?? ask(base, flightId));
+    if (answer) {
+      served = answer;
+      lastServed = { who, served };
     }
     const result = usable(served, track, origin, now);
-    if (result === null) return null;
-    if (result === QUIET) {
-      entry.settled = true;
-      return QUIET;
-    }
-    entry.settled = served!.forecast!.from.utc === origin.utc;
+    entry.settled = settles(served, result, origin);
+    if (result === null || result === QUIET) return result;
     const sig = [key, served!.forecast!.from.utc, result.startUtc, result.points.length].join("|");
     if (lastLine?.sig === sig) return lastLine.line;
     lastLine = { sig, line: result };

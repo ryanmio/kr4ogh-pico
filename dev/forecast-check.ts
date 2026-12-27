@@ -11,6 +11,9 @@
  *    starts the line at the fix the page would, spoofed fixes set aside.
  * 3. The page draws a kept line only from a report on its own track, the
  *    newest or one no more than half an hour before it.
+ * 4. The page's first request goes out before its track is current, and
+ *    costs no request more: its answer is judged by the current track, and
+ *    held to the same terms as one asked for then.
  *
  * Nothing here reaches the network. Run:  npm run forecast-check
  */
@@ -38,8 +41,16 @@ function check(ok: boolean, what: string) {
 type Mode = "ok" | "error" | "refused" | "too-old";
 let mode: Mode = "ok";
 const asked: URL[] = [];
+/** What the notifier would serve a page, for part 4, and how often it was
+ * read. */
+let kept: () => Promise<Response> = async () => Response.json(null);
+let reads = 0;
 globalThis.fetch = (async (input: string | URL | Request) => {
   const url = new URL(String(input));
+  if (url.hostname === "notifier.test") {
+    reads++;
+    return kept();
+  }
   asked.push(url);
   if (mode === "refused") {
     return new Response("Prediction / Tawhiri access is currently limited", { status: 403 });
@@ -253,6 +264,80 @@ console.log("\n3. What the page will draw\n");
   check(usable({ forecast: null, too_old: "2026-12-18 09:00:00" }, track, origin, now) === null
     && usable(null, track, origin, now) === null,
   "nothing kept, or the notifier out of reach: no line");
+}
+
+// ---------- 4 ----------
+
+console.log("\n4. The page's first request, sent ahead\n");
+{
+  const f1 = fix("2026-12-18 11:04:00", 20.81, -22.79);
+  const f2 = fix("2026-12-18 11:14:00", 20.77, -22.79);
+  const bundled = [f1], current = [f1, f2];
+  const o1 = forecastOrigin(bundled, 12000)!, o2 = forecastOrigin(current, 12000)!;
+  const line = (from: TrackPoint): ServedForecast => ({
+    forecast: {
+      from: { ...from, climb_mps: null, float_m: from.altitude_m }, startUtc: from.utc,
+      points: [from, { ...from, utc: "2026-12-21 11:14:00" }],
+    },
+    too_old: null,
+  });
+  const base = "https://notifier.test";
+  const t0 = at("2026-12-18 11:16:00").getTime();
+  const MIN = 60_000;
+  // Each page load is a module of its own, with nothing asked yet.
+  let loads = 0;
+  const load = async () => {
+    reads = 0;
+    const path = `../src/lib/forecast.ts?load=${++loads}`;
+    return await import(path) as typeof import("../src/lib/forecast");
+  };
+  const serve = (s: ServedForecast) => { kept = async () => Response.json(s); };
+  const from = (r: unknown) => (r as { from?: { utc: string } } | null)?.from?.utc;
+
+  serve(line(f2));
+  let page = await load();
+  check(page.askAhead(base, "T1", t0) === t0 && page.askAhead(base, "T1", t0) === null,
+    "sent once, however often it is called");
+  const a = await page.fetchForecast(base, "T1", current, o2, t0 + 900);
+  check(from(a) === f2.utc && reads === 1, "judged by the current track, not the bundled one: one read");
+  check(await page.fetchForecast(base, "T1", current, o2, t0 + 900 + 30 * MIN - 1) === a && reads === 1,
+    "then held half an hour from when it was used, as before");
+  await page.fetchForecast(base, "T1", current, o2, t0 + 900 + 30 * MIN);
+  check(reads === 2 && page.askAhead(base, "T1", t0 + 31 * MIN) === null, "and asked again after it");
+
+  page = await load();
+  page.askAhead(base, "T1", t0);
+  check(await page.fetchForecast(base, "T1", bundled, o1, t0 + 900) === null && reads === 1,
+    "a line from a report the current track lacks: not drawn, not asked again");
+
+  page = await load();
+  page.askAhead(base, "T1", t0);
+  await new Promise((r) => setTimeout(r));
+  check(from(await page.fetchForecast(base, "T1", current, o2, t0 + 4 * MIN)) === f2.utc && reads === 1,
+    "wspr.live out for the first refreshes: a line from the newest report still serves");
+  await page.fetchForecast(base, "T1", current, o2, t0 + 30 * MIN);
+  check(reads === 2, "for half an hour from when it was asked for");
+
+  serve(line(f1));
+  page = await load();
+  page.askAhead(base, "T1", t0);
+  await new Promise((r) => setTimeout(r));
+  serve(line(f2));
+  check(from(await page.fetchForecast(base, "T1", current, o2, t0 + 4 * MIN)) === f2.utc && reads === 2,
+    "a line from an earlier report does not: asked again");
+
+  kept = () => new Promise(() => {});
+  page = await load();
+  page.askAhead(base, "T1", t0);
+  serve(line(f2));
+  check(from(await page.fetchForecast(base, "T1", current, o2, t0 + 4 * MIN)) === f2.utc && reads === 2,
+    "a request that never answered is given up for a new one");
+
+  kept = async () => { throw new TypeError("Failed to fetch"); };
+  page = await load();
+  page.askAhead(base, "T1", t0);
+  check(await page.fetchForecast(base, "T1", current, o2, t0 + 900) === null && reads === 1,
+    "the notifier out of reach: no line, one read");
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nAll passed");
