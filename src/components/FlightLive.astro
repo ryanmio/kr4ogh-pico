@@ -877,7 +877,13 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       // A spot's tooltip: hovered with a mouse, tapped on a phone.
       held.on("tooltipopen", () => actOnce("Map spot", { view, flight: meta.flight_id }));
       mapSlot.addEventListener("wheel", onInteract, { passive: true });
-      held.getContainer().addEventListener("dblclick", onInteract);
+      mapSlot.addEventListener("dblclick", onInteract);
+      // The slot outlives the map, so these two would pile up on it, a pair
+      // for every redraw.
+      held.on("unload", () => {
+        mapSlot.removeEventListener("wheel", onInteract);
+        mapSlot.removeEventListener("dblclick", onInteract);
+      });
       held.zoomControl?.getContainer()?.addEventListener("click", onInteract);
       addWeatherControl(held, {
         ...(wide ? { into: ctlSlot } : { position: "bottomleft" as const }),
