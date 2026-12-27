@@ -27,15 +27,30 @@ export interface Measure {
   text: string;
 }
 
+/** One formatter per number of decimals, kept once built. toLocaleString with
+ * options builds a new Intl.NumberFormat on every call, which costs far more
+ * than the formatting, and the map formats several values for every spot each
+ * time it draws. */
+const formatters = new Map<number, Intl.NumberFormat>();
+
+function formatter(decimals: number): Intl.NumberFormat {
+  let f = formatters.get(decimals);
+  if (!f) {
+    f = new Intl.NumberFormat("en-US", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+    formatters.set(decimals, f);
+  }
+  return f;
+}
+
 function measure(value: number, unit: string, decimals: number): Measure {
   const rounded = Number(value.toFixed(decimals));
   return {
     value: rounded,
     unit,
-    text: `${rounded.toLocaleString("en-US", {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
-    })} ${unit}`,
+    text: `${formatter(decimals).format(rounded)} ${unit}`,
   };
 }
 
