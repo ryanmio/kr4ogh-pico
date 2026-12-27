@@ -52,6 +52,11 @@ const FOLD_MS = 3 * 60 * 60 * 1000;
 /** A fold this long is labelled with its length: past a day it is no
  * longer just a night, and the band alone would hide that. */
 const LONG_FOLD_MS = 26 * 60 * 60 * 1000;
+/** The most of a plot its folds may take together. Each has a set width, so
+ * on a long flight they would otherwise crowd out the days, and in the end
+ * (50 nights on a small phone, 83 on a desktop) leave them less than no
+ * room, which draws them backwards. */
+const FOLDS_SHARE = 2 / 3;
 
 interface Fold { from: number; to: number }
 
@@ -156,7 +161,8 @@ export function renderChart(container: HTMLElement, spec: ChartSpec): void {
       if (b - a >= FOLD_MS) folds.push({ from: a, to: b });
     }
   }
-  const band = Math.max(spec.compact ? 4 : 8, plotW * 0.012);
+  const band = Math.min(Math.max(spec.compact ? 4 : 8, plotW * 0.012),
+    (plotW * FOLDS_SHARE) / Math.max(1, folds.length));
   const x = folds.length
     ? foldedScale(t0, t1, folds, M.left, plotW, band)
     : (t: number) => M.left + ((t - t0) / Math.max(1, t1 - t0)) * plotW;
