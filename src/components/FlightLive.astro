@@ -370,6 +370,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
     const nextLink = root.querySelector<HTMLAnchorElement>("#next-flight")!;
     const overlayBtn = root.querySelector<HTMLButtonElement>("#overlay-toggle")!;
     const REFRESH_MS = 2 * 60 * 1000;
+    const HIDDEN_REFRESH_MS = 12 * 60 * 60 * 1000;
     // How long a refresh waits for the forecast before drawing without it.
     const FORECAST_WAIT_MS = 2000;
     // Other flights on the same map (lib/overlay.ts): what the address
@@ -1949,7 +1950,18 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
     // If wspr.live hangs rather than failing, the bundled track appears
     // anyway; a late answer then lands through the normal refresh path.
     setTimeout(() => void drawFirst(), 6000);
-    setInterval(update, REFRESH_MS);
+    // Only while somebody can see it: wspr.live is run by volunteers, and a
+    // tab left behind overnight has nobody to show the answer to. The
+    // handler below catches it up when it is looked at again. A hidden tab
+    // still asks twice a day, because a refresh looks back three days at
+    // most (lib/livetrack.ts) and one hidden for longer would come back
+    // with a hole in its track.
+    let asked = Date.now();
+    setInterval(() => {
+      if (document.visibilityState !== "visible" && Date.now() - asked < HIDDEN_REFRESH_MS) return;
+      asked = Date.now();
+      update();
+    }, REFRESH_MS);
     // A phone that has been asleep should catch up the moment it is looked at.
     // What it was asking when it fell asleep is not coming, and would hold
     // up the new ask, so that is put away first.
