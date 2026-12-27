@@ -22,6 +22,27 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
 page.on("console", (m) => { if (m.type() === "error") errors.push(`console: ${m.text()}`); });
 
+// Every redraw puts a new map in the same element, and a listener left on
+// that element by the old one keeps the old one, and all its layers, in
+// memory for as long as the page is open. Leaflet itself forgets one (see
+// smoothWheelZoom in lib/map.ts), so count what the element is holding.
+await page.addInitScript(() => {
+  const { addEventListener: add, removeEventListener: remove } = EventTarget.prototype;
+  const isSlot = (t) => t instanceof Element && t.classList.contains("fv-map-slot");
+  const held = [];
+  const find = (type, fn) => held.findIndex((h) => h.type === type && h.fn === fn);
+  EventTarget.prototype.addEventListener = function (type, fn, opts) {
+    if (isSlot(this) && find(type, fn) < 0) held.push({ type, fn });
+    return add.call(this, type, fn, opts);
+  };
+  EventTarget.prototype.removeEventListener = function (type, fn, opts) {
+    const i = isSlot(this) ? find(type, fn) : -1;
+    if (i >= 0) held.splice(i, 1);
+    return remove.call(this, type, fn, opts);
+  };
+  window.slotListeners = () => held.map((h) => h.type).sort().join(" ");
+});
+
 // The home page: the featured flight, which has to be a live one for the
 // refresh and weather steps below to have anything to do.
 await page.goto("http://localhost:4321/", { waitUntil: "networkidle" });
@@ -94,6 +115,22 @@ const panelOk =
   panelAfter.open && panelAfter.active === "speed" &&
   panelAfter.legend === "Ground speed";
 await page.evaluate(() => document.getElementById("panel-close").click());
+
+// By now the map has been drawn again at least once, and the element should
+// hold what the one map on it needs and nothing from the maps before.
+const slotNow = () => page.evaluate(() => window.slotListeners());
+const slotOnce = await slotNow();
+for (const metric of ["altitude", "speed", "altitude"]) {
+  await page.evaluate((m) =>
+    document.querySelector(`.fv-card[data-metric="${m}"]`).click(), metric);
+  await page.waitForTimeout(500);
+}
+await page.evaluate(() => document.getElementById("panel-close").click());
+const slotLater = await slotNow();
+const releasedOk = slotOnce.split(" ").filter((t) => t === "scroll").length === 1
+  && slotLater === slotOnce;
+console.log(`old maps released: ${releasedOk} (${slotOnce.split(" ").length} listeners, ` +
+  `then ${slotLater.split(" ").length} after more redraws)`);
 
 // The tracker card opens a text panel, no chart, no range toggle.
 await page.evaluate(() =>
@@ -315,6 +352,7 @@ const ok = after.hasLeafletPane && after.height > 200 && after.tiles > 0
   && twice.hasLeafletPane && twice.tiles > 0 && twice.cards === expectedCards
   && twice.cards === first.cards
   && panelOk && trackerOk && recordsOk && weatherOk && globeOk && linkOk && wheelOk
+  && releasedOk
   && errors.length === 0;
 // Name what failed: a bare "broken" sends the reader back through the log.
 const failed = Object.entries({
@@ -323,7 +361,7 @@ const failed = Object.entries({
     && twice.cards === first.cards,
   panel: panelOk, tracker: trackerOk, records: recordsOk, weather: weatherOk,
   globe: globeOk,
-  link: linkOk, wheel: wheelOk, errors: errors.length === 0,
+  link: linkOk, wheel: wheelOk, released: releasedOk, errors: errors.length === 0,
 }).filter(([, pass]) => !pass).map(([name]) => name);
 console.log(ok
   ? "\nRESULT: map, panel, records, weather and globe survive refreshes; links share the panel"
