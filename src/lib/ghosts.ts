@@ -9,7 +9,7 @@
  * those.
  */
 import { BEND_GAP_MS } from "./basemap";
-import { haversineKm, parseUtc } from "./format";
+import { firstPast, haversineKm, parseUtc } from "./format";
 import { GRID4_SLACK_KM, SPOOF_SQUARE_WINDOW_MS, unreachable } from "./spoof";
 import type { GhostPoint, TrackPoint } from "./types";
 
@@ -39,8 +39,9 @@ export const GHOST_HOLD_SILENCE_MS = 60 * 60 * 1000;
 /** The ghosts ready to show: every one whose slot began at least
  * GHOST_HOLD_MS before `now`, and any younger one that ends a silence of
  * more than GHOST_HOLD_SILENCE_MS. `track` is every fix decoded, spoofed
- * ones included, since they too are the tracker being heard. A closed
- * flight's ghosts are all old enough. */
+ * ones included, since they too are the tracker being heard, in any order:
+ * the page puts the spoofed ones after the rest. A closed flight's ghosts
+ * are all old enough. */
 export function settledGhosts(
   ghosts: GhostPoint[], track: { utc: string }[], now: Date = new Date(),
 ): GhostPoint[] {
@@ -48,13 +49,13 @@ export function settledGhosts(
   return ghosts.filter((g) => {
     const t = parseUtc(g.utc).getTime();
     if (t <= cutoff) return true;
-    // The newest report of either kind before this one.
-    let prev = -Infinity;
-    for (const r of [...track, ...ghosts]) {
+    // Held if any report of either kind came shortly before it. From the
+    // end, where one nearly always is, so that the search stops there.
+    const shortlyBefore = (r: { utc: string }) => {
       const h = parseUtc(r.utc).getTime();
-      if (h < t && h > prev) prev = h;
-    }
-    return t - prev > GHOST_HOLD_SILENCE_MS;
+      return h < t && t - h <= GHOST_HOLD_SILENCE_MS;
+    };
+    return !ghosts.findLast(shortlyBefore) && !track.findLast(shortlyBefore);
   });
 }
 
@@ -181,17 +182,19 @@ export function waypoints(
  * the first time the tracker was heard there, and a balloon in slack air
  * can be heard in one square for hours; anything that puts a time on the
  * line beyond it (lib/records.ts) has to start from when it was last
- * known to be there, not first. `way` is waypoints() of the same lists. */
+ * known to be there, not first. `way` is waypoints() of the same lists,
+ * both oldest first. */
 export function heardUntil(
   track: TrackPoint[], ghosts: GhostPoint[], way: GhostPoint[],
 ): string[] {
   return way.map((w, i) => {
-    const nextFix = track.find((p) => p.utc > w.utc)?.utc;
+    const nextFix = track[firstPast(track.length, (k) => track[k]!.utc > w.utc)]?.utc;
     const nextWay = way[i + 1]?.utc;
     const end = [nextFix, nextWay].filter((u): u is string => !!u).sort()[0];
     let until = w.utc;
-    for (const g of ghosts) {
-      if (g.utc <= until || (end && g.utc >= end)) continue;
+    for (let k = firstPast(ghosts.length, (j) => ghosts[j]!.utc > w.utc); k < ghosts.length; k++) {
+      const g = ghosts[k]!;
+      if (end && g.utc >= end) break;
       if (g.grid4 === w.grid4) until = g.utc;
     }
     return until;
@@ -240,8 +243,8 @@ export function unwrapNear(lon: number, ref: number): number {
 }
 
 /** The unwrapped longitude for each ghost, each placed next to the track
- * point nearest it in time. With no track at all the ghosts are unwrapped
- * against each other. */
+ * point nearest it in time, the earlier of two as near. The track is oldest
+ * first. With no track at all the ghosts are unwrapped against each other. */
 export function unwrapGhostLons(
   track: TrackPoint[], trackLons: number[], ghosts: Pick<GhostPoint, "utc" | "lon">[],
 ): number[] {
@@ -256,10 +259,9 @@ export function unwrapGhostLons(
   const t = track.map((p) => parseUtc(p.utc).getTime());
   return ghosts.map((g) => {
     const at = parseUtc(g.utc).getTime();
-    let best = 0;
-    for (let i = 1; i < t.length; i++) {
-      if (Math.abs(t[i]! - at) < Math.abs(t[best]! - at)) best = i;
-    }
-    return unwrapNear(g.lon, trackLons[best]!);
+    const next = firstPast(t.length, (i) => t[i]! >= at);
+    const nearest = next === t.length || (next > 0 && at - t[next - 1]! <= t[next]! - at)
+      ? t[next - 1]! : t[next]!;
+    return unwrapNear(g.lon, trackLons[firstPast(t.length, (i) => t[i]! >= nearest)]!);
   });
 }

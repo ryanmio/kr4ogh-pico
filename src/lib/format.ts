@@ -21,6 +21,21 @@ export function parseUtc(utc: string): Date {
   return new Date(zoned);
 }
 
+/** The first index from 0 to `n` that is `past` something, or `n` when none
+ * is, by halving. For looking up a time in a track without walking all of
+ * it. Only right when every index after a past one is past too, which for
+ * times means a list oldest first. */
+export function firstPast(n: number, past: (i: number) => boolean): number {
+  let lo = 0;
+  let hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (past(mid)) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
 export function fmtUtc(utc: string | Date): string {
   const d = typeof utc === "string" ? parseUtc(utc) : utc;
   return d.toISOString().slice(0, 16).replace("T", " ") + " UTC";
