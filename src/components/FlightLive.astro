@@ -634,7 +634,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       });
       pinInUrl(urlWithDays(location.href, next));
       userMoved = false;
-      drawMapAgain(false);
+      drawMapSoon(false);
       renderPanel();
     }
 
@@ -670,7 +670,13 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
         b.className = "lap-step";
         b.setAttribute("aria-label", dir < 0 ? "Earlier lap" : "Later lap");
         b.disabled = n < 1 || n > laps.length;
-        b.addEventListener("click", () => selectDays(laps[n - 1]!, "map lap step"));
+        // From the lap picked now, not the one this button was drawn for:
+        // a second quick press can come before the map is redrawn.
+        b.addEventListener("click", () => {
+          const now = lapView();
+          const next = now.lap ? now.laps[now.lap - 1 + dir] : undefined;
+          if (next) selectDays(next, "map lap step");
+        });
         return b;
       };
       if (picked && lap) {
@@ -696,7 +702,11 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
         div.append(b);
       }
       const all = button("Whole flight", picked ? "Back to the whole flight" : "The whole flight", !picked);
-      if (picked) all.addEventListener("click", () => selectDays(null, "map"));
+      // Asked at the press too, like the lap steps: a lap can have been picked
+      // since this was drawn.
+      all.addEventListener("click", () => {
+        if (dayView().at) selectDays(null, "map");
+      });
       div.append(all);
       return div;
     }
@@ -806,7 +816,14 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       drawMapAgain(false);
     }
 
-    function drawMap(): void {
+    /** How much of the map's bottom edge the open panel covers: on desktop
+     * it floats there, and picked days are fitted in above it. */
+    function roomBelow(): number {
+      return window.matchMedia("(min-width: 900px)").matches && !panelEl.hidden
+        ? panelEl.offsetHeight : 0;
+    }
+
+    function drawMap(room = roomBelow()): void {
       // On desktop the map controls line up in the top bar beside the unit
       // toggle, leaving the right edge to the zoom control alone; on a
       // phone they sit along the bottom of the map.
@@ -830,12 +847,8 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
         userMoved = true;
         actOnce("Map moved", { view, flight: meta.flight_id });
       };
-      // The picked days, for the map to turn to; the desktop panel floats
-      // over its bottom edge, and they are fitted in above it.
-      const focus = {
-        focus: dayView().at,
-        focusRoomBelow: wide && !panelEl.hidden ? panelEl.offsetHeight : 0,
-      };
+      // The picked days, for the map to turn to.
+      const focus = { focus: dayView().at, focusRoomBelow: room };
       const daysToggle = buildDaysToggle();
       if (view === "globe" && globeMod) {
         try {
@@ -912,18 +925,71 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       root!.classList.remove("fv-loading");
     }
 
-    /** Rebuild the map. `keepView` is forced on for a unit or metric change,
-     * where the reader has not asked to move and must not be moved. */
-    function drawMapAgain(keepView = userMoved) {
+    /** The rebuild a press has asked for and not yet got; see drawMapSoon.
+     * `room` is what the panel covered at the press the view is taken from. */
+    let queued: { keepView: boolean; room: number; fly: boolean } | null = null;
+
+    /** Rebuild the map once the browser has painted what the press changed.
+     * A rebuild takes long enough to feel, and the panel, which is quick,
+     * would otherwise wait behind it.
+     *
+     * Presses that land before the rebuild share it. It draws whatever is
+     * chosen by then, so only where the map should look has to be combined,
+     * and it ends where a rebuild per press would have:
+     * - asking to keep the view adds nothing, so it never cancels a new view
+     *   or a flight to a record asked for just before;
+     * - asking for a new view (`keepView` false) wins over both;
+     * - a flight to the record in focus (`fly`) starts after the rebuild,
+     *   from the new view if there is one. */
+    function drawMapSoon(keepView: boolean, fly = false) {
+      if (firstPaint) {
+        if (fly) flyToRecord();
+        return;
+      }
+      if (!queued) {
+        queued = { keepView: true, room: 0, fly: false };
+        // A frame's callbacks run just before it is painted, and a timer set
+        // in one just after. A hidden tab has no frames, only timers.
+        if (document.hidden) setTimeout(drawQueued);
+        else requestAnimationFrame(() => setTimeout(drawQueued));
+      }
+      if (!keepView) {
+        queued.keepView = false;
+        queued.fly = false;
+      }
+      if (!keepView || queued.keepView) queued.room = roomBelow();
+      if (fly) queued.fly = true;
+    }
+
+    /** Draw what is queued, if nothing has drawn it since. */
+    function drawQueued() {
+      if (queued) drawMapAgain(true, queued.room);
+    }
+
+    /** Rebuild the map now. `keepView` is forced on for a unit or metric
+     * change, where the reader has not asked to move and must not be moved.
+     * A rebuild still queued is taken over, view and flight included, by the
+     * rules in drawMapSoon, so it neither runs twice nor gets lost. */
+    function drawMapAgain(keepView = userMoved, room = roomBelow()) {
       // Nothing to rebuild yet: the first draw picks up the current units
       // and metric on its own.
       if (firstPaint) return;
+      const due = keepView ? queued : null;
+      queued = null;
+      if (due && !due.keepView) {
+        keepView = false;
+        room = due.room;
+      }
       const flatView = keepView && map
         ? { center: map.getCenter(), zoom: map.getZoom() }
         : null;
       const cam = keepView && globe ? globe.getCamera() : null;
       // Leaflet refuses to initialise the same container twice, so the old
       // map has to be disposed rather than merely emptied.
+      // Leaflet ends a zoom animation from a timer that remove() leaves
+      // running, and that throws once the map is gone, unless it finds the
+      // animation already over.
+      if (map) (map as L.Map & { _animatingZoom?: boolean })._animatingZoom = false;
       map?.remove();
       map = null;
       globe?.remove();
@@ -933,7 +999,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       // so the teardown has to sweep them too.
       ctlSlot.replaceChildren();
       mapSlot.classList.remove("fv-map-fill");
-      drawMap();
+      drawMap(room);
       // drawMap assigns map/globe through the closure, which narrowing
       // cannot see past the nulling above; the casts widen them back.
       const m = map as L.Map | null;
@@ -942,6 +1008,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
         m.setView(flatView.center, flatView.zoom, { animate: false });
       }
       if (cam && g) g.setCamera(cam);
+      if (due?.fly) flyToRecord();
     }
 
     /** The card whose panel is open; the highlight promises details below,
@@ -1001,16 +1068,16 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       });
     }
 
-    /** Fly the map to where a record was set. The reader chose this view,
-     * so a refresh must not fit it away again. */
-    function flyToRecord(key: RecordKey) {
+    /** Fly the map to where the record in focus was set, if one still is. */
+    function flyToRecord() {
+      const key = recordFocus;
+      if (!key) return;
       const s = recordHolders(summaries())[key];
       if (!s) return;
       const at = s.at[key];
       if (!at) return;
       // Beside this flight's line, not a world away from it (lib/basemap.ts).
       const lon = unwrapNear(at.lon, unwrapLons(track).at(-1) ?? at.lon);
-      userMoved = true;
       if (map) map.flyTo([at.lat, lon], 5, { duration: 1.2 });
       else globe?.flyTo([lon, at.lat], 4);
       // On a phone the map is above the panel, off screen: bring it up.
@@ -1023,12 +1090,12 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
      * the map, unless the panel closed while they were on their way. */
     async function enterRecords() {
       await loadRecordOverlays();
-      if (panel === "records") drawMapAgain();
+      if (panel === "records") drawMapSoon(userMoved);
     }
 
     function leaveRecords() {
       recordFocus = null;
-      drawMapAgain(true);
+      drawMapSoon(true);
     }
 
     function paintRecordTiles() {
@@ -1690,7 +1757,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       act("Spoofing", { mode: spoofMode, flight: meta.flight_id });
       pinInUrl(urlWithSpoofMode(location.href, spoofMode));
       // A redraw, not a new view: the reader is looking where they were.
-      drawMapAgain(true);
+      drawMapSoon(true);
       renderPanel();
     });
 
@@ -1724,7 +1791,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
         // Recoloring is a redraw; the reader asked for new colors, not a
         // new view, so the camera holds still. The globe has no metric
         // colors, so it is left alone; switching back picks up the choice.
-        if (view === "flat") drawMapAgain(true);
+        if (view === "flat") drawMapSoon(true);
       }
       openPanel(key);
     });
@@ -1786,7 +1853,7 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
         // The map's legend and tooltips carry units too, so it is redrawn
         // as well -- holding the reader's exact view, since they asked to
         // change units, not to move. The globe shows no numbers at all.
-        if (view === "flat") drawMapAgain(true);
+        if (view === "flat") drawMapSoon(true);
         renderSidebar();
         renderPanel();
       });
@@ -1801,8 +1868,10 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
       recordFocus = recordFocus === key ? null : key;
       if (recordFocus) act("Record", { record: key, flight: meta.flight_id });
       paintRecordTiles();
-      drawMapAgain(true);
-      if (recordFocus) flyToRecord(key);
+      // The reader chose the view it flies to, so a refresh must not fit it
+      // away again.
+      if (recordFocus) userMoved = true;
+      drawMapSoon(true, recordFocus !== null);
     });
 
     downloadBtn.addEventListener("click", () => {
@@ -1929,6 +1998,8 @@ const site = { ...siteConfig, upstream: UPSTREAM_REPO };
     // A phone that has been asleep should catch up the moment it is looked at.
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") update();
+      // The frame a queued rebuild was waiting for will not come.
+      else if (queued) setTimeout(drawQueued);
     });
   }
 </script>
